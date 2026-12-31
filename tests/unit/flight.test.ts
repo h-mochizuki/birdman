@@ -239,6 +239,24 @@ describe('舵と体重移動', () => {
     const narrow = after(edit(d, (c) => { c.pilot.mobility = 0.4; }), { pitch: 1 });
     expect(pitchOf(narrow)).toBeLessThan(pitchOf(up));
   });
+  test('生身は、どの発進方法でも、離れてすぐに操作した側へ傾き、逆へ変わらない', () => {
+    for (const m of ['run', 'push', 'catapult'] as const) for (const sign of [1, -1]) {
+      const rolls: number[] = [];
+      flight(SAMPLE_BODY, m, { pilot: (s) => ({ turn: s.phase === 'flight' ? sign : 0 }), each: (s) => { if (s.phase !== 'launch') rolls.push(rollOf(s) * sign); } });
+      expect(Math.min(...rolls), `${m} ${sign}`).toBeGreaterThan(-0.001);
+      expect(rolls[60]!, `${m} ${sign}`).toBeGreaterThan(0.03);
+      expect(Math.max(...rolls), `${m} ${sign}`).toBeLessThan(60);
+    }
+  });
+  test('動く角度が 0 度の舵と、翼のない側の舵は効く舵に数えず、体重移動が働く', () => {
+    const still = edit(SAMPLE_GLIDER, (_, p) => { p<ControlPart>('rudder').maxDeg = 0; });
+    const missing = edit(SAMPLE_GLIDER, (_, p) => { p<WingPart>('htail').side = 'left'; p<ControlPart>('elevator').side = 'right'; });
+    const turned = run(air(still, 9), 2, { pilot: () => ({ pitch: 1, turn: 1 }) });
+    expect(turned.bodyShift.x).toBeGreaterThan(0.1);
+    expect(turned.bodyShift.z).toBe(0); // エレベーターは効く
+    expect(run(air(missing, 9), 1, { pilot: () => ({ pitch: 1 }) }).bodyShift.z).toBeGreaterThan(0.1);
+    expect(run(air(SAMPLE_GLIDER, 9), 1, { pilot: () => ({ pitch: 1, turn: 1 }) }).bodyShift).toEqual({ x: 0, z: 0 });
+  });
   test('体が固定され、効く舵もなければ、操作は飛行を変えない', () => {
     const d = edit(noControls(SAMPLE_GLIDER), (c) => { c.pilot.mobility = 0; });
     const a = flight(d, 'push', { pilot: () => ({ pitch: 1, turn: 1 }) }).result!;
@@ -265,6 +283,19 @@ describe('漕ぎと体力', () => {
     expect(s.legPower).toBeLessThan(385);
     expect(s.legTorque).toBeCloseTo(40, -1);
     expect(s.position.y).toBeGreaterThan(99);
+  });
+  test('伝達の効率に比例して、一定のリズムでの推力が変わる', () => {
+    // 回転数を固定する代わりに、同じ速さで漕ぎ続けた後の、脚の仕事と推力の仕事の比で比べる
+    const ratio = (efficiency: number) => {
+      let [legs, pull] = [0, 0];
+      const sim = createSimulation(SAMPLE_PROP, 'push', { start: levelStart(8, 200), tuning: { transmission: { chain: { efficiency } } } });
+      run(sim, 20, { hz: 1.5, each: (s) => { if (s.time > 8) { legs += s.legPower; pull += s.thrust * -s.airVelocity.z; } } });
+      return pull / legs;
+    };
+    const [high, low] = [ratio(0.95), ratio(0.7)];
+    expect(high).toBeLessThan(0.95);
+    expect(low / high).toBeCloseTo(0.7 / 0.95, 1);
+    expect(low).toBeLessThan(high * 0.85);
   });
   test('伝達がつながっていなければ、プロペラは回らない', () => {
     const d = edit(SAMPLE_PROP, (_, p) => { p<TransmissionPart>('drive').propId = null; });

@@ -7,8 +7,7 @@ import { Preview } from './preview';
 export const settingsScreen = (ctx: AppContext): Screen => {
   const preview = new Preview(ctx.stage, ctx.design, 'push');
   const change = (patch: Partial<Settings>): void => {
-    ctx.settings = { ...ctx.settings, ...patch };
-    ctx.storage.saveSettings(ctx.settings);
+    ctx.settings = ctx.storage.changeSettings(patch);
     ctx.stage.setQuality(ctx.settings.quality);
   };
   const toggle = (key: 'invertPitch' | 'wind', testid: string, title: string, note: string): HTMLElement => {

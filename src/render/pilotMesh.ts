@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { type Vec3, lerpVec, smoothstep, vec } from '../core/math';
 import type { CraftModel } from '../core/design/build';
-import { hipPosition, shoulderPosition } from '../core/physics/pilot';
+import { ARM_RADIUS, elbowPosition, gripPosition, hipPosition, shoulderPosition } from '../core/physics/pilot';
 import { segmentTransforms } from '../core/physics/pose';
 import type { CraftFrame } from '../core/view';
 
@@ -29,10 +29,6 @@ class Limb {
 const ball = (r: number, color: number): THREE.Mesh =>
   new THREE.Mesh(new THREE.SphereGeometry(r, 12, 9), new THREE.MeshLambertMaterial({ color }));
 
-/** 手の位置（見た目だけ）。機体を握っている */
-const GRIP: Record<CraftModel['posture'], Vec3> = {
-  prone: vec(0.17, -0.24, -1.42), sit: vec(0.2, 0.3, -0.42), legsDown: vec(0.24, 0.14, -1.05),
-};
 /** 体重移動でもがくときの手の位置。操縦者の視界に入る */
 const REACH: Record<CraftModel['posture'], Vec3> = {
   prone: vec(0.16, -0.12, -1.5), sit: vec(0.2, 0.58, -0.62), legsDown: vec(0.18, 0.26, -1.36),
@@ -43,9 +39,9 @@ export class PilotMesh {
   readonly group = new THREE.Group();
   private readonly head = new THREE.Group();
   private readonly torso = new Limb(0.16, SUIT);
-  private readonly arms = [new Limb(0.045, SUIT), new Limb(0.045, SUIT)];
-  private readonly foreArms = [new Limb(0.038, SKIN), new Limb(0.038, SKIN)];
-  private readonly hands = [ball(0.05, SKIN), ball(0.05, SKIN)];
+  private readonly arms = [new Limb(ARM_RADIUS.upper, SUIT), new Limb(ARM_RADIUS.upper, SUIT)];
+  private readonly foreArms = [new Limb(ARM_RADIUS.fore, SKIN), new Limb(ARM_RADIUS.fore, SKIN)];
+  private readonly hands = [ball(ARM_RADIUS.hand, SKIN), ball(ARM_RADIUS.hand, SKIN)];
   private readonly thighs = [new Limb(0.075, PANTS), new Limb(0.075, PANTS)];
   private readonly shins = [new Limb(0.055, PANTS), new Limb(0.055, PANTS)];
   private readonly feet = [ball(0.07, 0xffffff), ball(0.07, 0xffffff)];
@@ -94,13 +90,12 @@ export class PilotMesh {
       } else if (model.canFlap && frame.postureBlend >= 1) {
         // 生身では、前へ伸ばした両手を、外側と下へ振って羽ばたく
         const down = Math.sin((-frame.armAngle * Math.PI) / 180);
-        const grip = GRIP[model.posture];
+        const grip = gripPosition(model.posture, false);
         hand = vec(sign * (grip.x + 0.4 * down), grip.y + 0.1 - 0.35 * down, grip.z + 0.25 * down);
       } else {
         const swing = Math.sin(t * 14 + (left ? Math.PI : 0)) * 0.25 * running;
         const runHand = vec(sign * 0.3, 0.25 + Math.abs(swing) * 0.4, -0.35 + swing);
-        const grip = GRIP[model.posture];
-        hand = mix(runHand, vec(sign * grip.x, grip.y, grip.z), blend);
+        hand = mix(runHand, gripPosition(model.posture, left), blend);
       }
       // 腕に羽を付けた機体の手は視界の外にある。操縦者の視点に限り、手を前へ出して、もがく様子を見せる
       const winged = model.body[armIndex]!.armOut;
@@ -115,9 +110,7 @@ export class PilotMesh {
         );
         hand = mix(hand, to, smoothstep(effort));
       }
-      const elbow = mix(shoulder, hand, 0.5);
-      elbow.x += sign * 0.04;
-      elbow.y -= winged && effort === 0 ? 0 : 0.05;
+      const elbow = elbowPosition(shoulder, hand, left, winged && effort === 0 ? 0 : 0.05);
       this.arms[i]!.set(shoulder, elbow);
       this.foreArms[i]!.set(elbow, hand);
       this.hands[i]!.position.set(hand.x, hand.y, hand.z);

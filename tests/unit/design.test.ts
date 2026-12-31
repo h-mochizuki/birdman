@@ -1,5 +1,6 @@
 // 段階 4: 設計の操作、注意、計器、保存（docs/design.md 15、16 章）
 import { describe, expect, test } from 'vitest';
+import { DraftStore } from '../../src/app/drafts';
 import { AppStorage, MAX_DESIGNS } from '../../src/app/storage';
 import { analyzeBalance, designAdvice } from '../../src/core/design/advice';
 import { buildCraft, designSummary } from '../../src/core/design/build';
@@ -11,8 +12,10 @@ import {
 import { SAMPLES, SAMPLE_BODY, SAMPLE_GLIDER, SAMPLE_PROP } from '../../src/core/design/samples';
 import type { ControlPart, Design, InstrumentKind, InstrumentPart, LaunchMethod, Part, Posture, TransmissionPart, WheelPart, WingPart } from '../../src/core/design/types';
 import { validateDesign } from '../../src/core/design/validate';
-import { instrumentText, instrumentValues, readableInstruments, yawStringDirection } from '../../src/core/instruments';
+import { instrumentLegibility, instrumentText, instrumentValues, readableInstruments, yawStringDirection } from '../../src/core/instruments';
 import { DEG, quatFromAxisAngle, vec } from '../../src/core/math';
+import { hiddenShares } from '../../src/core/occlusion';
+import { eyePosition } from '../../src/core/physics/pilot';
 import { type SimOptions, createSimulation, levelStart } from '../../src/core/physics/sim';
 import { EditorState } from '../../src/ui/editor/state';
 import { edit, flight, run } from './helpers';
@@ -260,6 +263,54 @@ describe('計器', () => {
       expect(readableInstruments(grow(scratch(posture), 'instrument'), aspect), posture).toHaveLength(1);
     }
   });
+  test('続けて加えた計器は、サンプル機でも、どの姿勢でも、縦横の両方で、最初の 4 つがすべて読める', () => {
+    for (const base of [SAMPLE_GLIDER, SAMPLE_PROP, ...(['prone', 'sit', 'legsDown'] as const).map(scratch)]) {
+      let d = base;
+      while (d.parts.filter((p) => p.type === 'instrument').length < 4) d = grow(d, 'instrument');
+      for (const aspect of [375 / 667, 667 / 375]) expect(readableInstruments(d, aspect), `${base.name} ${d.pilot.posture}`).toHaveLength(4);
+      for (const [id, share] of hiddenShares(d, eyePosition(d.pilot.posture, 1))) expect(share.all, `${base.name} ${d.pilot.posture} ${id}`).toBeLessThanOrEqual(0.2);
+    }
+  });
+  describe('手前のパーツに隠れる計器', () => {
+    const eye = vec(0, 0.1, -0.85); // うつ伏せの視点（9.1）
+    const base = { id: 'x', name: '隠すもの', attach: { kind: 'harness' as const }, rotationDeg: vec() };
+    const state = (blocker: Part | null, kind: InstrumentKind = 'altimeter', lost?: Set<string>) =>
+      instrumentLegibility({ ...SAMPLE_BODY, parts: [dial(kind, vec(0, 0, -1.85)), ...(blocker ? [blocker] : [])] }, 667 / 375, lost)[0]!.state;
+    /** 視線の途中（計器までの半分）で、横へ x だけずれた所を通る縦の棒 */
+    const post = (diameter: number, x = 0): Part => ({ ...base, type: 'frame', position: vec(x, eye.y - 1, -1.35), end: vec(x, eye.y + 1, -1.35), diameter, material: 'carbon' });
+    test('盤の半分より多くが隠れると読めない。細い棒、横にずれた棒、後ろの棒では読める', () => {
+      expect(state(null)).toBe('readable');
+      expect(state(post(0.12))).toBe('hidden');
+      expect(state(post(0.02))).toBe('readable');
+      expect(state(post(0.12, 0.2))).toBe('readable');
+      expect(state({ ...post(0.12), position: vec(0, -1, -2.2), end: vec(0, 1, -2.2) } as Part)).toBe('readable');
+      expect(state(post(0.12), 'altimeter', new Set(['x']))).toBe('readable');
+    });
+    test('操縦者の手の陰は、読める計器に含めたまま、見えにくいと知らせる', () => {
+      const at = (y: number): Design => ({ ...SAMPLE_GLIDER, parts: [...SAMPLE_GLIDER.parts, dial('altimeter', vec(0.26, y, -1.73))] });
+      const state = (d: Design) => instrumentLegibility(d, 667 / 375)[0]!.state;
+      expect([state(at(-0.42)), state(at(-0.1))]).toEqual(['behindArms', 'readable']);
+      expect(readableInstruments(at(-0.42), 667 / 375)).toHaveLength(1);
+      expect(warnings(at(-0.42)).some((t) => t.includes('腕の陰'))).toBe(true);
+    });
+    test('目がフレームの内側にあるときは、そのフレームでは隠れない', () => {
+      const d = changePosture(SAMPLE_GLIDER, 'legsDown');
+      expect(readableInstruments(grow(d, 'instrument'), 375 / 667)).toHaveLength(1);
+    });
+    test('翼、フロート、車輪、ほかの計器の陰でも読めない。糸も同じ', () => {
+      const at = vec(0, 0.05, -1.35);
+      const wing: Part = { ...base, type: 'wing', side: 'both', position: at, rotationDeg: vec(90, 0, 0), span: 2, chord: 0.6, taper: 1, airfoil: 'flat', dihedralDeg: 0, material: 'foam', spar: 1 };
+      const blockers: Part[] = [wing, { ...base, type: 'float', position: at, length: 0.4, diameter: 0.3 }, { ...base, type: 'wheel', position: at, rotationDeg: vec(0, 90, 0), radius: 0.2 }, { ...dial('airspeed', at), id: 'x' }];
+      for (const b of blockers) for (const kind of ['altimeter', 'yawString'] as const) expect(state(b, kind), `${b.type} ${kind}`).toBe('hidden');
+      expect(state({ ...wing, position: vec(0, 0.4, -1.35), rotationDeg: vec() } as Part)).toBe('readable'); // 視線の上を通る、水平な翼
+    });
+    test('設計の注意に出る。飛行中の判定は、毎コマ計算し直さない', () => {
+      const d = { ...SAMPLE_BODY, parts: [dial('altimeter', vec(0, 0, -1.85)), post(0.12)] };
+      expect(warnings(d).some((t) => t.includes('手前のパーツに隠れて'))).toBe(true);
+      expect(hiddenShares(d, eye)).toBe(hiddenShares(d, eye));
+      expect(hiddenShares(d, eye).get('altimeter')!.parts).toBeGreaterThan(0.5);
+    });
+  });
   test('ヨーストリングの重量は、サンプル機の 0.1% 以下', () => {
     for (const d of [SAMPLE_GLIDER, SAMPLE_PROP]) {
       const mass = designSummary(d).mass;
@@ -279,7 +330,7 @@ describe('機体の保存', () => {
   test('保存した機体は、同じ内容で読める', () => {
     const s = store();
     const items = [mine('a'), scratch('sit')];
-    expect(new AppStorage(s).saveDesigns(items)).toBe(true);
+    for (const d of items.slice().reverse()) expect(new AppStorage(s).putDesign(d)).toEqual({ stored: true });
     expect(new AppStorage(s).loadDesigns()).toEqual(items);
     expect(MAX_DESIGNS).toBe(50);
   });
@@ -294,9 +345,54 @@ describe('機体の保存', () => {
     expect(again.loadDesigns()).toHaveLength(2);
     expect(again.notices).toEqual([]);
   });
-  test('保存できないときは、false を返して知らせる', () => {
+  test('別のタブが後から保存した機体を消さず、別のタブが消した機体を戻さない', () => {
+    const s = store();
+    const [one, two] = [new AppStorage(s), new AppStorage(s)];
+    expect([one.loadDesigns(), two.loadDesigns()]).toEqual([[], []]);
+    one.putDesign(mine('a'));
+    two.putDesign(mine('b'));
+    one.putDesign({ ...mine('a'), name: '直した A' });
+    expect(new AppStorage(s).loadDesigns().map((d) => d.name)).toEqual(['直した A', '機体 b']);
+    two.removeDesign('a');
+    one.putDesign(mine('c'));
+    expect(two.loadDesigns().map((d) => d.id)).toEqual(['c', 'b']);
+  });
+  test('上限を超える機体は保存しない。同じ機体の上書きはできる', () => {
+    const s = new AppStorage(store());
+    for (let i = 0; i < MAX_DESIGNS; i++) expect(s.putDesign(mine(`d${i}`))).not.toBeNull();
+    expect(s.putDesign(mine('extra'))).toBeNull();
+    expect(s.putDesign(mine('d3'))).toEqual({ stored: true });
+    expect(s.loadDesigns()).toHaveLength(MAX_DESIGNS);
+  });
+  test('残せなかった機体も、開いている間は使える。残せるようになったら、まとめて保存する', () => {
+    const base = store({ 'birdman.designs': JSON.stringify({ schema: 1, items: [mine('old')] }) });
+    let full = true;
+    const s = new AppStorage({ getItem: base.getItem, setItem: (k, v) => { if (full) throw new Error('容量がない'); base.setItem(k, v); } });
+    expect(s.putDesign(mine('a'))).toEqual({ stored: false });
+    expect(s.loadDesigns().map((d) => d.id)).toEqual(['a', 'old']);
+    full = false;
+    expect(s.putDesign(mine('b'))).toEqual({ stored: true });
+    expect(new AppStorage(base).loadDesigns().map((d) => d.id)).toEqual(['b', 'a', 'old']);
+  });
+  test('下書きは、変更の元と一緒に残り、機体ごとに 1 つだけで、壊れたものは除く', () => {
+    const s = store();
+    const draft = (id: string, name: string) => ({ design: { ...mine(id), name }, base: mine(id), guided: id === 'a' });
+    const [one, two] = [new DraftStore(s), new DraftStore(s)];
+    one.put(draft('a', '1 回目'));
+    two.put(draft('b', '別のタブ'));
+    one.put(draft('a', '2 回目'));
+    expect(two.list()).toEqual([draft('a', '2 回目'), draft('b', '別のタブ')]);
+    two.remove('b');
+    expect(one.find('b')).toBeNull();
+    expect(one.find('a')!.design.name).toBe('2 回目');
+    for (const raw of ['{', 'null', '[]', '{"schema":1,"items":[null,{"design":{}}]}']) expect(new DraftStore(store({ 'birdman.drafts': raw })).list()).toEqual([]);
+    const none = new DraftStore({ getItem: () => null, setItem: () => { throw new Error('容量がない'); } });
+    expect(() => none.put(draft('a', 'x'))).not.toThrow();
+    expect(new DraftStore(null).list()).toEqual([]);
+  });
+  test('保存できないときは、stored が false になり、知らせる', () => {
     const s = new AppStorage({ getItem: () => null, setItem: () => { throw new Error('容量がない'); } });
-    expect(s.saveDesigns([mine('a')])).toBe(false);
+    expect(s.putDesign(mine('a'))).toEqual({ stored: false });
     expect(s.notices).toHaveLength(1);
   });
   test('写しは舵とワイヤーの参照を保ち、元の機体は変わらない', () => {

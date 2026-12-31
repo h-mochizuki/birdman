@@ -10,12 +10,15 @@ const SETTINGS = 'birdman.settings';
 const DESIGNS = 'birdman.designs';
 export const MAX_DESIGNS = 50;
 
-type Store = Pick<Storage, 'getItem' | 'setItem'>;
+export type Store = Pick<Storage, 'getItem' | 'setItem'>;
 type Obj = Record<string, unknown>;
 
 export class AppStorage {
   /** 利用者に 1 回だけ知らせる文 */
   readonly notices: string[] = [];
+  /** 端末に残せなかった機体と設定。ページを閉じるまで使う */
+  private readonly unstored = new Map<string, Design>();
+  private unstoredSettings: Settings | null = null;
   constructor(private readonly store: Store | null) {}
 
   notify(text: string): void {
@@ -58,10 +61,38 @@ export class AppStorage {
       return ok ? { best: b as BestRecord } : undefined;
     })?.best ?? null;
   }
-  saveBest(best: BestRecord | null): void { this.write(RECORDS, { schema: 1, best }); }
+  /** ほかのタブの記録と比べて高い方を残し、その記録を返す */
+  saveBest(best: BestRecord): BestRecord {
+    const now = this.loadBest();
+    if (now && now.distance >= best.distance) return now;
+    this.write(RECORDS, { schema: 1, best });
+    return best;
+  }
 
-  /** 保存した機体。壊れたものだけを除き、元の文字列は退避する */
+  /** 使える機体。端末に保存した最新の内容に、残せなかった機体を足す */
   loadDesigns(): Design[] {
+    const stored = this.storedDesigns().filter((d) => !this.unstored.has(d.id));
+    return [...this.unstored.values(), ...stored];
+  }
+  /** 1 機だけを足すか差し替える。ほかのタブが保存した機体は残す。数の上限を超えるときは何もせず null */
+  putDesign(design: Design): { stored: boolean } | null {
+    const rest = this.loadDesigns().filter((d) => d.id !== design.id);
+    if (rest.length >= MAX_DESIGNS) return null;
+    return { stored: this.replaceDesigns([design, ...rest], design) };
+  }
+  removeDesign(id: string): void {
+    this.unstored.delete(id);
+    this.replaceDesigns(this.loadDesigns().filter((d) => d.id !== id));
+  }
+  private replaceDesigns(items: readonly Design[], added?: Design): boolean {
+    const stored = this.write(DESIGNS, { schema: 1, items });
+    if (stored) this.unstored.clear();
+    else if (added) this.unstored.set(added.id, added);
+    return stored;
+  }
+
+  /** 端末に保存した機体。壊れたものだけを除き、元の文字列は退避する */
+  private storedDesigns(): Design[] {
     let dropped = false;
     const items = this.read<Design[]>(DESIGNS, { schema: 1, items: [] }, (v) => {
       if (!Array.isArray(v.items)) return undefined;
@@ -78,20 +109,25 @@ export class AppStorage {
       try {
         const raw = this.store?.getItem(DESIGNS);
         if (raw) this.store?.setItem(`${DESIGNS}.broken`, raw);
-        this.saveDesigns(items);
+        this.write(DESIGNS, { schema: 1, items });
       } catch { /* 退避できなければ、元のデータを残す */ }
     }
     return items;
   }
-  saveDesigns(items: readonly Design[]): boolean { return this.write(DESIGNS, { schema: 1, items }); }
 
   loadSettings(): Settings {
-    return this.read<Settings>(SETTINGS, DEFAULT_SETTINGS, (v) =>
+    return this.unstoredSettings ?? this.read<Settings>(SETTINGS, DEFAULT_SETTINGS, (v) =>
       (typeof v.invertPitch === 'boolean' && typeof v.wind === 'boolean' && ['auto', 'high', 'low'].includes(v.quality as string)
         ? { schema: 1, invertPitch: v.invertPitch, wind: v.wind, quality: v.quality as Settings['quality'] } : undefined))
       ?? { ...DEFAULT_SETTINGS };
   }
-  saveSettings(s: Settings): void { this.write(SETTINGS, s); }
+  saveSettings(s: Settings): void { this.unstoredSettings = this.write(SETTINGS, s) ? null : s; }
+  /** 変えた項目だけを最新の設定に合わせて保存し、合わせた設定を返す */
+  changeSettings(patch: Partial<Settings>): Settings {
+    const next = { ...this.loadSettings(), ...patch };
+    this.saveSettings(next);
+    return next;
+  }
 }
 
 /** 保存が禁止された環境では null を返す */

@@ -1,10 +1,10 @@
 // 計器の値と、読めるかどうか（docs/design.md 15 章）。飛行、視界の確認、リプレイが同じ計算を使う。
 import type { Design, InstrumentKind, InstrumentPart } from './design/types';
 import { DEG, IDENTITY, type Quat, type Vec3, attitudeDeg, dot, length, normalize, quatFromEulerDeg, rotate, sub, vec } from './math';
+import { HIDDEN_SHARE, hiddenShares } from './occlusion';
 import { isInView, pilotCamera } from './view';
 
-export const DIAL_DIAMETER = 0.16;
-export const YAW_STRING_LENGTH = 0.2;
+export { DIAL_DIAMETER, YAW_STRING_LENGTH } from './occlusion';
 const READ_NEAR = 0.2;
 const READ_FAR = 2.5;
 /** 盤をこれより斜めから見ると読めない（盤の正面と視線の角度の余弦） */
@@ -37,14 +37,24 @@ export const instrumentText = (kind: InstrumentKind, v: InstrumentValues): strin
 export const yawStringDirection = (airVelocity: Vec3): Vec3 =>
   (length(airVelocity) < 0.1 ? vec(0, -1, 0) : normalize(vec(-airVelocity.x, -airVelocity.y, -airVelocity.z)));
 
-/** 操縦者から読める計器。lost は壊れて失ったパーツ */
-export function readableInstruments(design: Design, aspect: number, lost: ReadonlySet<string> = new Set()): InstrumentPart[] {
+/** 読めるか、視界の外（または遠すぎ、近すぎ、盤が横向き）か、手前のパーツに隠れるか。
+ * behindArms は、まっすぐ飛ぶ間だけ操縦者の腕の陰になるもの。腕は動くため、読める計器に含める */
+export type Legibility = 'readable' | 'behindArms' | 'outOfView' | 'hidden';
+/** 計器ごとの見え方。lost は壊れて失ったパーツで、結果には含めない */
+export function instrumentLegibility(design: Design, aspect: number, lost: ReadonlySet<string> = new Set()): { part: InstrumentPart; state: Legibility }[] {
+  const parts = design.parts.filter((p): p is InstrumentPart => p.type === 'instrument' && !lost.has(p.id));
+  if (parts.length === 0) return [];
   const camera = pilotCamera({ position: vec(), q: IDENTITY, postureBlend: 1, bodyShift: { x: 0, z: 0 } }, design.pilot.posture, aspect);
-  return design.parts.filter((p): p is InstrumentPart => {
-    if (p.type !== 'instrument' || lost.has(p.id)) return false;
-    const toEye = sub(camera.position, p.position);
+  const hidden = hiddenShares(design, camera.position, lost);
+  return parts.map((part) => {
+    const toEye = sub(camera.position, part.position);
     const d = length(toEye);
-    if (d < READ_NEAR || d > READ_FAR || !isInView(p.position, camera)) return false;
-    return p.kind === 'yawString' || dot(rotate(quatFromEulerDeg(p.rotationDeg), vec(0, 0, 1)), toEye) / d >= READ_FACING;
+    const inView = d >= READ_NEAR && d <= READ_FAR && isInView(part.position, camera)
+      && (part.kind === 'yawString' || dot(rotate(quatFromEulerDeg(part.rotationDeg), vec(0, 0, 1)), toEye) / d >= READ_FACING);
+    return { part, state: !inView ? 'outOfView' : hidden.get(part.id)!.parts > HIDDEN_SHARE ? 'hidden' : hidden.get(part.id)!.all > HIDDEN_SHARE ? 'behindArms' : 'readable' };
   });
 }
+export const isReadable = (state: Legibility): boolean => state === 'readable' || state === 'behindArms';
+/** 操縦者から読める計器 */
+export const readableInstruments = (design: Design, aspect: number, lost?: ReadonlySet<string>): InstrumentPart[] =>
+  instrumentLegibility(design, aspect, lost).filter((x) => isReadable(x.state)).map((x) => x.part);

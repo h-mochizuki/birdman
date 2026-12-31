@@ -110,6 +110,7 @@ const effectText = (ed: Editor, id: string): string => {
   const c = partOf(design, id) as ControlPart;
   const wires = wiresTo(design, id);
   if (wires.length === 0) return 'つながっていないので、動きません。';
+  if (c.maxDeg === 0) return '「最大の角度」が 0 度なので、動きません。';
   const best = suggestGains(design, c);
   const sum = { pitch: wires.reduce((s, w) => s + w.pitchGain, 0), turn: wires.reduce((s, w) => s + w.turnGain, 0) };
   const text = (name: string, now: number, good: number): string | null => {
@@ -119,10 +120,23 @@ const effectText = (ed: Editor, id: string): string => {
   };
   return [text('上下', sum.pitch, best.pitchGain), text('左右', sum.turn, best.turnGain)].filter(Boolean).join('。') || 'つながっているが、どの操作でも動かない';
 };
+/** 係数を、操作したときに起きることの言葉で表す */
+const gainText = (design: Design, id: string, key: 'pitchGain' | 'turnGain', v: number): string => {
+  const c = partOf(design, id) as ControlPart;
+  const deg = Number((Math.min(1, Math.abs(v)) * c.maxDeg).toFixed(1));
+  const input = key === 'pitchGain' ? '機首上げ' : '右';
+  if (v === 0 || deg === 0) return `${input}の操作では動かない`;
+  const upright = partOf(design, c.hostId)?.type === 'vTail';
+  const edge = upright ? (v < 0 ? '右へ' : '左へ') : v < 0 ? '上へ' : '下へ';
+  const good = suggestGains(design, c)[key];
+  const right = Math.sign(v) === Math.sign(good);
+  const result = good === 0 ? '' : key === 'pitchGain' ? `。機首が${right ? '上' : '下'}がる` : `。${right ? '右' : '左'}へ曲がる`;
+  return `${input}の操作で、舵の後ろの縁が${edge} ${deg} 度動く${result}${good !== 0 && !right ? '（操作と逆。注意）' : ''}`;
+};
 export function wiringTab(ed: Editor): Field[] {
   const { design } = ed.state;
   const controls = design.parts.filter((p): p is ControlPart => p.type === 'control');
-  const out: Field[] = fixed(heading('舵', '操縦者とワイヤーでつなぐと動く'));
+  const out: Field[] = fixed(heading('舵', '操縦者とワイヤーでつなぐと動く。数字は動く大きさで、1 が最大、0 は動かない。マイナスにすると逆へ動く'));
   if (controls.length === 0) out.push(...fixed(el('p', { class: 'about' }, '舵がありません。舵がない向きは、体重移動で操縦します。舵は「パーツ」で加えられます。')));
   for (const c of controls) {
     const box = el('input', { type: 'checkbox', testid: `connect-${c.id}` });
@@ -137,11 +151,18 @@ export function wiringTab(ed: Editor): Field[] {
     refresh();
     out.push({ element: el('label', { class: 'field' }, el('span', { class: 'field-name' }, el('strong', {}, c.name), note), box), refresh });
     for (const w of wiresTo(design, c.id)) {
-      const gain = (key: 'pitchGain' | 'turnGain', label: string): Field => numberField({
-        testid: `field-${key}-${c.id}`, label, help: '0 は動かない。プラスとマイナスで、動く向きが逆になる', range: LIMITS.gain, step: 0.25, digits: 2,
-        get: () => (partOf(ed.state.design, w.id) as typeof w | undefined)?.[key] ?? 0,
-        set: (v) => ed.change(updatePart(ed.state.design, w.id, { [key]: v } as Partial<Part>), `${w.id}.${key}`),
-      });
+      const gain = (key: 'pitchGain' | 'turnGain', label: string): Field => {
+        const get = (): number => (partOf(ed.state.design, w.id) as typeof w | undefined)?.[key] ?? 0;
+        const field = numberField({
+          testid: `field-${key}-${c.id}`, label, range: LIMITS.gain, step: 0.25, digits: 2, get,
+          set: (v) => ed.change(updatePart(ed.state.design, w.id, { [key]: v } as Partial<Part>), `${w.id}.${key}`),
+        });
+        const words = el('small', { testid: `gain-${key}-${c.id}` });
+        field.element.querySelector('.field-name')!.append(words);
+        const refreshWords = (): void => { words.textContent = gainText(ed.state.design, c.id, key, get()); };
+        refreshWords();
+        return { element: field.element, refresh: () => { field.refresh(); refreshWords(); } };
+      };
       out.push(gain('pitchGain', '上下の操作'), gain('turnGain', '左右の操作'));
     }
     if (box.checked) {

@@ -5,7 +5,7 @@ import { DEG, add, length, sub, vec } from '../../src/core/math';
 import { type Flow, airfoilCoefficients, computeAero, groundEffectFactor } from '../../src/core/physics/aero';
 import { massProperties } from '../../src/core/physics/mass';
 import { poseCraft } from '../../src/core/physics/pose';
-import type { AirfoilId, Design } from '../../src/core/design/types';
+import type { AirfoilId, Design, Part, Vec3 } from '../../src/core/design/types';
 import { designOf, edit, mainWing } from './helpers';
 
 const posed = (d: Design) => poseCraft(buildCraft(d));
@@ -97,6 +97,31 @@ test('舵を大きくする、または重心から遠ざけると、機体を�
   const find = (d: Design, id: string) => d.parts.find((p) => p.id === id)!;
   expect(turning((d) => { Object.assign(find(d, 'rudder'), { chordRatio: 0.7 }); })).toBeGreaterThan(base * 1.05);
   expect(turning((d) => { find(d, 'vtail').position.z += 1; })).toBeGreaterThan(base * 1.1);
+});
+
+describe('パーツの空気抵抗は、設計 7.5 と 12 章の手計算と一致する', () => {
+  const V = 10;
+  const at = { attach: { kind: 'harness' as const }, position: vec(0.3, 0.2, 0.1), rotationDeg: vec() };
+  /** 前へ 10 m/s で動くときに、パーツだけが受ける後ろ向きの力 */
+  const dragOf = (p: Part): number => {
+    const craft = poseCraft(buildCraft(designOf([p])));
+    const r = computeAero(craft, { velocity: vec(0, 0, -V), omega: vec() });
+    return r.drags.reduce((sum, d) => sum + (craft.drags[d.index]!.partId === p.id ? d.force.z : 0), 0);
+  };
+  const q = 0.5 * 1.2 * V * V;
+  test('車輪', () => {
+    for (const radius of [0.1, 0.3]) expect(dragOf({ ...at, id: 'x', name: '車輪', type: 'wheel', radius })).toBeCloseTo(q * 0.4 * radius * 0.05, 6);
+  });
+  test('ワイヤーは、流れに直角なら長さと太さに比例し、流れに沿うとほとんど受けない', () => {
+    const wire = (end: Vec3): Part => ({ ...at, id: 'x', name: '線', type: 'wire', end, diameter: 0.002, targetId: '', use: 'sight', pitchGain: 0, turnGain: 0 });
+    expect(dragOf(wire(vec(0.3, 2.2, 0.1)))).toBeCloseTo(q * 1.1 * 2 * 0.002, 6);
+    expect(dragOf(wire(vec(3.3, 0.2, 0.1)))).toBeCloseTo(q * 1.1 * 3 * 0.002, 6);
+    expect(dragOf(wire(vec(0.3, 0.2, 2.1)))).toBeCloseTo((q * 0.2 * Math.PI * 0.002 ** 2) / 4, 9);
+  });
+  test('フロートとフレーム', () => {
+    expect(dragOf({ ...at, id: 'x', name: 'フロート', type: 'float', length: 1.5, diameter: 0.3 })).toBeCloseTo((q * 0.2 * Math.PI * 0.3 ** 2) / 4, 6);
+    expect(dragOf({ ...at, id: 'x', name: '棒', type: 'frame', end: vec(0.3, 2.2, 0.1), diameter: 0.08, material: 'carbon' })).toBeCloseTo(q * 0.6 * 2 * 0.08, 6);
+  });
 });
 
 describe('重量と慣性', () => {

@@ -1,6 +1,6 @@
 // 視界の確認（docs/design.md 16.5）。飛行と同じカメラと、計器を読めるかの判定を使う。
 import { type Design } from '../core/design/types';
-import { instrumentText, instrumentValues, readableInstruments } from '../core/instruments';
+import { instrumentText, instrumentLegibility, instrumentValues } from '../core/instruments';
 import { DEG, quatFromAxisAngle, quatMul, vec } from '../core/math';
 import { type CraftFrame, type ViewCamera, pilotCamera } from '../core/view';
 import type { Screen } from '../app/router';
@@ -36,14 +36,19 @@ export const viewCheckScreen = (ctx: AppContext, design: Design): ViewCheckScree
   const rows = instruments.map((p) => ({ p, node: el('b', { testid: `instrument-${p.id}` }) }));
   let shown = '';
   const update = (): void => {
-    const readable = new Set(readableInstruments(design, ctx.stage.aspect).map((p) => p.id));
+    const states = new Map(instrumentLegibility(design, ctx.stage.aspect).map((x) => [x.part.id, x.state]));
     const values = instrumentValues(pose());
-    const texts = rows.map(({ p }) => (readable.has(p.id) ? `読める（${instrumentText(p.kind, values)}）` : '読めない（視界の外）'));
+    const texts = rows.map(({ p }) => {
+      const state = states.get(p.id);
+      const text = instrumentText(p.kind, values);
+      if (state === 'behindArms') return `見えにくい（腕の陰、${text}）`;
+      return state === 'readable' ? `読める（${text}）` : state === 'hidden' ? '読めない（パーツの陰）' : '読めない（視界の外）';
+    });
     if (texts.join() === shown) return;
     shown = texts.join();
     rows.forEach((r, i) => {
       r.node.textContent = texts[i]!;
-      r.node.classList.toggle('bad', !readable.has(r.p.id));
+      r.node.classList.toggle('bad', states.get(r.p.id) !== 'readable');
     });
   };
   const panel = el('section', { class: 'check-panel' },

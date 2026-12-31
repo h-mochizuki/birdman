@@ -4,15 +4,15 @@ import type { CraftModel } from '../design/build';
 
 export interface Intent { pitch: number; turn: number }
 
-/** 壊れていないワイヤーだけの、係数の合計 */
+/** 壊れていないワイヤーだけの、係数の合計。動かせない舵では 0 */
 const gains = (c: CraftModel['controls'][number], lost: ReadonlySet<string>): { pitch: number; turn: number } => {
   let pitch = 0;
   let turn = 0;
-  if (!lost.has(c.part.id)) for (const w of c.wires) if (!lost.has(w.id)) { pitch += w.pitchGain; turn += w.turnGain; }
+  if (c.movable && !lost.has(c.part.id)) for (const w of c.wires) if (!lost.has(w.id)) { pitch += w.pitchGain; turn += w.turnGain; }
   return { pitch, turn };
 };
 
-/** ワイヤーでつながり、壊れていない舵があるか */
+/** ワイヤーでつながり、壊れておらず、実際に動く舵があるか */
 export const effectiveControls = (model: CraftModel, lost: ReadonlySet<string>): { pitch: boolean; turn: boolean } => {
   const live = model.controls.map((c) => gains(c, lost));
   return { pitch: live.some((g) => g.pitch !== 0), turn: live.some((g) => g.turn !== 0) };

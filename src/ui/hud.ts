@@ -1,8 +1,9 @@
-import { pilotCamera, type ViewCamera } from '../core/view';
+import { IDENTITY, vec } from '../core/math';
+import { pilotCamera, projectPoint, type ViewCamera } from '../core/view';
 import type { CourseRules } from '../core/course';
 import { effectiveControls } from '../core/physics/control';
 import { buildCraft } from '../core/design/build';
-import { instrumentText, instrumentValues, readableInstruments } from '../core/instruments';
+import { DIAL_DIAMETER, instrumentText, instrumentValues, readableInstruments } from '../core/instruments';
 import { applyDamage } from '../core/physics/loads';
 import { makeTuning } from '../core/tuning';
 import type { Screen } from '../app/router';
@@ -21,10 +22,32 @@ const helpText = (ctx: AppContext, rules: CourseRules): string[] => {
   const model = buildCraft(ctx.design);
   const lines = ['スワイプ（矢印キー）で、機首の上げ下げと左右'];
   if (model.hasPedal) lines.push('タップ（スペースキー）で漕ぐ。1 秒に 1.5 回ほどの一定のリズムで', `${rules.turnDistance} m 先の赤い柱の左右 ${rules.turnHalfWidth} m 以内を通って戻ると、戻った距離も足される`);
-  else if (model.canFlap) lines.push('タップ（スペースキー）で羽ばたく');
+  // 計器のない機体の画面には、距離と体力のほかの数字を出さない（AC-4-15）
+  else if (model.sections.length > 0 && !model.canFlap) lines.push('遠くの赤い柱と旗が折り返し。左右の黄色い柱の間を通って戻ると、戻った距離も足される');
+  if (!model.hasPedal && model.canFlap) lines.push('タップ（スペースキー）で羽ばたく');
   const e = effectiveControls(model, new Set());
   if (!e.pitch && !e.turn) lines.push('舵のない機体。体をずらして向きを変える');
   return lines;
+};
+
+/** 説明を、読める計器と重ならない側（上か下）に置く。どちらも重なるときは、重なりの少ない側にする */
+const placeHelp = (ctx: AppContext, help: HTMLElement): void => {
+  const { aspect } = ctx.stage;
+  const camera = pilotCamera({ position: vec(), q: IDENTITY, postureBlend: 1, bodyShift: { x: 0, z: 0 } }, ctx.design.pilot.posture, aspect);
+  const { innerWidth: w, innerHeight: h } = window;
+  const dials = readableInstruments(ctx.design, aspect).map((p) => {
+    const at = projectPoint(p.position, camera);
+    const depth = Math.max(0.2, camera.position.z - p.position.z);
+    const r = ((DIAL_DIAMETER / 2) * h) / (2 * depth * Math.tan((camera.fovDeg * Math.PI) / 360));
+    return { x: ((at.x + 1) / 2) * w, y: ((1 - at.y) / 2) * h, r };
+  });
+  const covered = (low: boolean): number => {
+    help.classList.toggle('low', low);
+    const b = help.getBoundingClientRect();
+    return dials.filter((d) => d.x + d.r > b.left && d.x - d.r < b.right && d.y + d.r > b.top && d.y - d.r < b.bottom).length;
+  };
+  const top = covered(false);
+  if (top > 0 && covered(true) >= top) help.classList.remove('low');
 };
 
 export const flightScreen = (ctx: AppContext): FlightScreen => {
@@ -73,6 +96,7 @@ export const flightScreen = (ctx: AppContext): FlightScreen => {
     if (left || !session.sim.result) return;
     ctx.goResult(session);
   };
+  let placed = 0;
   updateHud();
   return {
     name: 'flight', element, session, view,
@@ -85,6 +109,10 @@ export const flightScreen = (ctx: AppContext): FlightScreen => {
     frame: (elapsed, now) => {
       session.advanceReal(elapsed, now, ctx.timeScale);
       updateHud();
+      if (help && placed !== ctx.stage.aspect) {
+        placed = ctx.stage.aspect;
+        placeHelp(ctx, help);
+      }
       // 画素の数を変えると描いた絵が消えるため、描く前に調整する
       ctx.stage.measure(now);
       ctx.stage.renderPilot(session.frame(), view());

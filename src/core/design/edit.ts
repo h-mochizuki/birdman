@@ -1,12 +1,14 @@
 // 機体の編集（docs/design.md 16.4）。どの関数も元の Design を変えず、新しい Design を返す。
-import { type Vec3, add, addScaled, dot, lerpVec, sub, vec } from '../math';
+import { type Vec3, add, addScaled, dot, length, lerpVec, sub, vec } from '../math';
+import { readableInstruments } from '../instruments';
+import { hiddenShares } from '../occlusion';
 import { armMount, eyePosition, segmentShape } from '../physics/pilot';
 import { TUNING } from '../tuning';
 import { type WingHalf, buildCraft, chordAt, designSummary, wingHalves } from './build';
 import { LIMITS } from './catalog';
 import { INSTRUMENT_NAMES, PART_NAMES } from './names';
 import type {
-  Attach, ControlPart, Design, FramePart, Part, Posture, Segment, Side, WingPart, WirePart,
+  Attach, ControlPart, Design, FramePart, InstrumentPart, Part, Posture, Segment, Side, WingPart, WirePart,
 } from './types';
 
 const HARNESS: Attach = { kind: 'harness' };
@@ -288,17 +290,35 @@ export function addPart(design: Design, type: Part['type'], hostId: string | nul
     case 'instrument': {
       const used = design.parts.filter((p) => p.type === 'instrument');
       const kind = (['altimeter', 'airspeed', 'attitude', 'yawString'] as const).find((k) => !used.some((p) => p.type === 'instrument' && p.kind === k)) ?? 'altimeter';
-      return done({ ...base, type, kind, name: newName(design, INSTRUMENT_NAMES[kind]), position: instrumentPosition(design) });
+      const part: InstrumentPart = { ...base, type, kind, name: newName(design, INSTRUMENT_NAMES[kind]), position: vec() };
+      return done({ ...part, position: instrumentPosition(design, part) });
     }
   }
 }
-/** 目の前の、ほかの計器と重ならない位置 */
-const instrumentPosition = (design: Design): Vec3 => {
+/** 目の前の、ほかの計器と重ならず、縦と横の両方の画面で読める位置。すでに読める計器も隠さない。その中で、最も隠れない所を選ぶ */
+const instrumentPosition = (design: Design, part: InstrumentPart): Vec3 => {
   const eye = eyePosition(design.pilot.posture, 1);
-  const spots = [[-0.2, -0.28], [0.2, -0.28], [0, -0.28], [0, -0.48], [-0.2, -0.48], [0.2, -0.48]] as const;
-  const at = ([x, y]: readonly [number, number]): Vec3 => roundVec(add(eye, vec(x, y, -0.88)));
-  return spots.map(at).find((s) => !design.parts.some((p) => p.type === 'instrument' && Math.hypot(p.position.x - s.x, p.position.y - s.y, p.position.z - s.z) < 0.1))
-    ?? at(spots[0]);
+  const spots = [
+    [-0.2, -0.28], [0.2, -0.28], [0, -0.28], [0, -0.48], [-0.2, -0.48], [0.2, -0.48],
+    [-0.2, -0.08], [0.2, -0.08], [-0.38, -0.28], [0.38, -0.28], [-0.38, -0.08], [0.38, -0.08], [-0.2, 0.12], [0.2, 0.12],
+  ] as const;
+  const free = spots.map(([x, y]): Vec3 => roundVec(add(eye, vec(x, y, -0.88))))
+    .filter((s) => !design.parts.some((p) => p.type === 'instrument' && length(sub(p.position, s)) < 0.18));
+  const aspects = [375 / 667, 667 / 375];
+  const before = aspects.map((a) => readableInstruments(design, a).length);
+  let best: Vec3 | null = null;
+  let least = Infinity;
+  for (const position of free) {
+    const next = withPart(design, { ...part, position });
+    const fits = aspects.every((a, i) => {
+      const seen = readableInstruments(next, a);
+      return seen.length === before[i]! + 1 && seen.some((p) => p.id === part.id);
+    });
+    // ワイヤーが 1 本よぎる程度（1 割まで）は、隠れていないとみなす
+    const share = Math.max(0.1, hiddenShares(next, eye).get(part.id)!.all);
+    if (fits && share < least) [best, least] = [position, share];
+  }
+  return best ?? free[0] ?? roundVec(add(eye, vec(-0.2, -0.28, -0.88)));
 };
 /** つながっていない伝達部を、余っているペダルとプロペラにつなぐ */
 const linkDrive = (design: Design): Design => {

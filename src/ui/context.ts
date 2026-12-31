@@ -5,6 +5,7 @@ import { type Vec3, vec } from '../core/math';
 import type { BestRecord } from '../core/records';
 import type { FlightSession } from '../app/session';
 import type { ReplayStore } from '../app/replayStore';
+import type { Draft, DraftStore } from '../app/drafts';
 import type { AppStorage, Settings } from '../app/storage';
 import type { Replay } from '../core/replay';
 import type { Stage } from '../render/scene';
@@ -14,6 +15,7 @@ export interface AppContext {
   readonly stage: Stage;
   readonly storage: AppStorage;
   readonly replays: ReplayStore;
+  readonly drafts: DraftStore;
   settings: Settings;
   best: BestRecord | null;
   design: Design;
@@ -40,6 +42,8 @@ export interface AppContext {
   goSettings(): void;
   /** サンプル機は写しを編集する。new は、まだ保存していない新しい機体 */
   goEditor(design: Design, kind?: 'new' | 'empty'): void;
+  /** 下書きの続きから編集する */
+  resumeDraft(draft: Draft): void;
   goViewCheck(): void;
   /** ok は、この画面で使い続けられるか。端末に残せなかったときも ok で、text にその旨を入れる */
   saveDesign(design: Design): { ok: boolean; text: string };

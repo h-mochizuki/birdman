@@ -44,6 +44,14 @@ export const homeScreen = (ctx: AppContext): Screen => {
       { text: '削除する', testid: 'confirm-delete-design', kind: 'danger', run: () => { ctx.removeDesign(d.id); ctx.goHome(); } },
     ]);
   }, 'danger');
+  const draft = ctx.drafts.list()[0];
+  const resume = draft ? el('div', { class: 'draft', testid: 'draft' },
+    el('span', {}, el('small', {}, '保存していない編集'), el('strong', {}, draft.design.name)),
+    button('続ける', 'resume-draft', () => ctx.resumeDraft(draft)),
+    button('捨てる', 'discard-draft', () => askDialog(element, `「${draft.design.name}」の編集を捨てますか`, ['保存していない変更だけが消えます。'], [
+      { text: '残す', testid: 'keep-draft' },
+      { text: '捨てる', testid: 'confirm-discard-draft', kind: 'danger', run: () => { ctx.drafts.remove(draft.design.id); ctx.goHome(); } },
+    ]))) : null;
   const best = ctx.best;
   const element = el('main', { class: 'screen with-panel' },
     el('header', { class: 'title' }, el('h1', {}, 'birdman'), el('p', {}, '琵琶湖で、どこまで飛べるか。'),
@@ -55,6 +63,7 @@ export const homeScreen = (ctx: AppContext): Screen => {
           el('b', { testid: 'best' }, best ? meters(best.distance) : 'まだなし'),
           best && el('small', {}, `${best.designName}・${methodName(best.method)}`)),
         button('リプレイ', 'to-replays', () => ctx.goReplays())),
+      resume,
       el('div', { class: 'list', role: 'group', 'aria-label': '機体' }, ...cards.map((c) => c.card)),
       el('div', { class: 'actions sub' }, edit, button('一から作る', 'new-design', () => ctx.goEditor(emptyDesign(newDesignId()), 'empty'))),
       el('div', { class: 'actions' },

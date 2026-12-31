@@ -47,6 +47,19 @@ export const hipPosition = (left: boolean): Vec3 => mirror(HIP, left);
 export const eyePosition = (posture: Posture, blend: number): Vec3 =>
   lerpVec(SHAPES.run.eye, SHAPES[posture].eye, blend);
 
+/** 機体を握っている手の位置（右手） */
+const GRIP: Record<Posture, Vec3> = {
+  prone: vec(0.17, -0.24, -1.42), sit: vec(0.2, 0.3, -0.42), legsDown: vec(0.24, 0.14, -1.05),
+};
+export const gripPosition = (posture: Posture, left: boolean): Vec3 => mirror(GRIP[posture], left);
+/** 見える腕の太さ（半径 m） */
+export const ARM_RADIUS = { upper: 0.045, fore: 0.038, hand: 0.05 } as const;
+/** 肩と手から決まる肘の位置 */
+export const elbowPosition = (shoulder: Vec3, hand: Vec3, left: boolean, drop: number): Vec3 => {
+  const m = lerpVec(shoulder, hand, 0.5);
+  return vec(m.x + (left ? -0.04 : 0.04), m.y - drop, m.z);
+};
+
 /** 1 つの姿勢での部位の中心、長手方向、抵抗面積。armOut は、腕にパーツを付けて構えた状態 */
 export const segmentShape = (
   shape: BodyShape, segment: Segment, armOut: boolean, tuning: Tuning,

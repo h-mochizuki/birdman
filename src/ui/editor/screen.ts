@@ -1,10 +1,12 @@
 // 機体の設計画面（docs/design.md 16.4）。3D で形を見ながら、編集欄で値を変える。
+import { type Balance, analyzeBalance } from '../../core/design/advice';
 import { designSummary } from '../../core/design/build';
 import { copyDesign } from '../../core/design/edit';
 import type { Design } from '../../core/design/types';
 import { validateDesign } from '../../core/design/validate';
 import { IDENTITY, clamp, vec } from '../../core/math';
 import type { CraftFrame } from '../../core/view';
+import { TUNING } from '../../core/tuning';
 import type { Screen } from '../../app/router';
 import type { AppContext } from '../context';
 import { newDesignId } from '../context';
@@ -46,6 +48,16 @@ const VIEWS = [
 ] as const;
 const cgText = (z: number): string => `腰の${z >= 0 ? '後ろ' : '前'} ${Math.abs(z).toFixed(2)} m`;
 
+/** 重心の位置の良し悪し。「確認」タブと同じ計算を使う */
+const cgNote = (b: Balance, top: number): { text: string; good: boolean } => {
+  if (b.kind === 'noLift') return { text: '翼なし', good: true };
+  if (b.kind === 'noseDown') return { text: '前すぎ', good: false };
+  if (b.kind !== 'ok') return { text: '後ろすぎ', good: false };
+  if (b.nearStall) return { text: 'やや後ろ', good: false };
+  if (b.trim.speed > top && b.slowest <= top) return { text: 'やや前', good: false };
+  return { text: 'ちょうどよい', good: true };
+};
+
 export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
   let fields: Field[] = [];
   /** 機体の全体が入る大きさ。縦の画面では幅が足りないため、小さくする */
@@ -55,11 +67,17 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
   const message = el('p', { class: 'editor-message', role: 'status', testid: 'editor-message' });
   const mass = el('b', { testid: 'summary-mass' });
   const cg = el('b', { testid: 'summary-cg' });
+  const cgState = el('em', { testid: 'summary-cg-note' });
   const wing = el('b', { testid: 'summary-area' });
   const body = el('div', { class: 'editor-body', testid: 'editor-body' });
-  const undo = button('元に戻す', 'undo', () => { state.undo(); show(); ed.render(); });
+  const undo = button('元に戻す', 'undo', () => { state.undo(); keepDraft(); show(); ed.render(); });
   const tabs = TABS.map((t) => ({ t, node: button(t.name, `tab-${t.id}`, () => ed.openTab(t.id)) }));
 
+  /** 保存していない変更がある間だけ、下書きを端末に残す */
+  const keepDraft = (): void => {
+    if (state.dirty) ctx.drafts.put({ design: state.design, base: state.base, guided: !ctx.isDerived(state.design.id) });
+    else ctx.drafts.remove(state.design.id);
+  };
   const save = (): boolean => {
     const r = validateDesign(state.design);
     if (!r.ok) { ed.say(`保存できません。${r.errors[0]}`); return false; }
@@ -67,10 +85,11 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
     ed.say(done.text);
     if (!done.ok) return false;
     state.markSaved();
+    keepDraft();
     ctx.design = state.design;
     return true;
   };
-  const leave = (): void => { ctx.editor = null; ctx.goHome(); };
+  const leave = (): void => { ctx.drafts.remove(state.design.id); ctx.editor = null; ctx.goHome(); };
   const back = (): void => {
     if (!state.dirty) { leave(); return; }
     askDialog(element, '保存していない変更があります', [], [
@@ -92,7 +111,7 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
       ...VIEWS.map((v) => button(v.name, `view-${v.id}`, () => { view.yaw = v.yaw; view.pitch = v.pitch; view.zoom = fit(); }))),
     el('section', { class: 'editor-panel' },
       el('div', { class: 'summary' },
-        el('span', {}, '総重量', mass), el('span', {}, '重心', cg), el('span', {}, '翼面積', wing)),
+        el('span', {}, '総重量', mass), el('span', {}, '重心 ', cgState, cg), el('span', {}, '翼面積', wing)),
       el('nav', { class: 'tabs' }, ...tabs.map((x) => x.node)), body));
 
   /** 機体の形と、つねに出す値を更新する */
@@ -102,6 +121,9 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
     ctx.stage.mark(state.selected, s.cg);
     mass.textContent = `${s.mass.toFixed(1)} kg`;
     cg.textContent = cgText(s.cg.z);
+    const note = cgNote(analyzeBalance(state.design).balance, TUNING.launch.catapult.maxSpeed);
+    cgState.textContent = note.text;
+    cgState.classList.toggle('bad', !note.good);
     wing.textContent = `${s.wingArea.toFixed(1)} m²`;
     undo.disabled = !state.canUndo;
   };
@@ -111,6 +133,7 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
     change: (next, key = '') => {
       const { selected } = state;
       state.change(next, key, performance.now());
+      keepDraft();
       show();
       // 開いていたパーツが消えたら、その欄は更新できないため、一覧に戻す
       if (state.selected !== selected) ed.render();
@@ -203,6 +226,10 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
   };
   show();
   ed.render();
+  if (state.resumed) {
+    state.resumed = false;
+    ed.say('前回の編集の続きです。「元に戻す」で、編集する前に戻せます。');
+  }
   return {
     name: 'editor', element,
     frame: () => {

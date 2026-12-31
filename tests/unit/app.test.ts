@@ -132,6 +132,25 @@ describe('保存', () => {
     expect(s.loadSettings().invertPitch).toBe(true);
     expect(s.notices).toEqual([]);
   });
+  test('自己記録は、別のタブの記録と比べて高い方を残す', () => {
+    const m = memory();
+    const [one, two] = [new AppStorage(m), new AppStorage(m)];
+    expect([one.loadBest(), two.loadBest()]).toEqual([null, null]);
+    one.saveBest({ ...best, distance: 228 });
+    expect(two.saveBest(best).distance).toBe(228);
+    expect(one.loadBest()!.distance).toBe(228);
+    expect(two.saveBest({ ...best, distance: 300 }).distance).toBe(300);
+    expect(one.loadBest()!.distance).toBe(300);
+  });
+  test('設定は、変えた項目だけを、別のタブが保存した内容に合わせる。残せないときも、開いている間は効く', () => {
+    const m = memory();
+    const [one, two] = [new AppStorage(m), new AppStorage(m)];
+    one.changeSettings({ invertPitch: true });
+    expect(two.changeSettings({ wind: false })).toEqual({ ...DEFAULT_SETTINGS, invertPitch: true, wind: false });
+    const s = new AppStorage({ getItem: m.getItem, setItem: () => { throw new Error('容量不足'); } });
+    s.changeSettings({ quality: 'low' });
+    expect(s.changeSettings({ wind: true })).toEqual({ ...DEFAULT_SETTINGS, invertPitch: true, wind: true, quality: 'low' });
+  });
   test.each(['{', '1', '{"schema":2}', '{"schema":1,"best":{"distance":"x"}}'])('壊れた記録 %s は退避し、初期値で始める', (raw) => {
     const m = memory({ 'birdman.records': raw });
     const s = new AppStorage(m);

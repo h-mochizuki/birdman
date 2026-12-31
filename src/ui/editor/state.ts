@@ -11,8 +11,15 @@ export class EditorState {
   tab: TabId = 'parts';
   private readonly history: Design[] = [];
   private last = { key: '', time: -Infinity };
+  /** 下書きから続きを始めたか。画面で 1 回知らせたら戻す */
+  resumed = false;
   private baseline: string;
-  constructor(public design: Design, public saved: boolean) { this.baseline = JSON.stringify(design); }
+  /** 変更の有無を比べる元。最後に保存した内容か、編集を始めたときの内容 */
+  base: Design;
+  constructor(public design: Design, public saved: boolean) {
+    this.base = design;
+    this.baseline = JSON.stringify(design);
+  }
 
   /** key が同じ変更が続く間は、履歴を 1 つにまとめる */
   change(next: Design, key = '', now = 0): void {
@@ -38,6 +45,7 @@ export class EditorState {
   get dirty(): boolean { return JSON.stringify(this.design) !== this.baseline; }
   markSaved(): void {
     this.saved = true;
+    this.base = this.design;
     this.baseline = JSON.stringify(this.design);
   }
 }

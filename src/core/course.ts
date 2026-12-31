@@ -1,5 +1,5 @@
 // 記録する距離と折り返し（docs/design.md 14 章）。発進地点は、発進台の先端の真下の水面（原点）で、コースの前方は −Z。
-import { type Vec3, clamp, vec } from './math';
+import { DEG, type Quat, type Vec3, clamp, rotate, vec } from './math';
 
 /** 折り返しの線を、発進地点の側から越えた記録。x は目印からの横のずれ（右が正） */
 export interface TurnCrossing { time: number; x: number; passed: boolean }
@@ -33,3 +33,10 @@ export const turnGate = (rules: CourseRules): { center: Vec3; left: Vec3; right:
 /** 線を越えたときの知らせ */
 export const crossingText = (c: TurnCrossing): string => (c.passed ? '折り返し通過'
   : `範囲外（${c.x > 0 ? '右' : '左'}に ${Math.abs(c.x).toFixed(0)} m）線の手前へ戻って越え直す`);
+/** 機首から見た発進地点の向きを、8 方向に丸めた角度（度）。0 が前、90 が右、180 が後ろ、−90 が左 */
+export const homeDirection = (position: Vec3, q: Quat): number => {
+  const nose = rotate(q, vec(0, 0, -1));
+  const angle = Math.atan2(-position.x, position.z) - Math.atan2(nose.x, -nose.z);
+  const step = Math.round(angle / DEG / 45) * 45;
+  return ((((step + 135) % 360) + 360) % 360) - 135;
+};

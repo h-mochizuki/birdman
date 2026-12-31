@@ -19,6 +19,7 @@ import { type ReplayScreen, replayScreen } from '../ui/replayScreen';
 import { resultScreen } from '../ui/result';
 import { settingsScreen } from '../ui/settings';
 import { type ViewCheckScreen, viewCheckScreen } from '../ui/viewCheck';
+import { type Draft, DraftStore } from './drafts';
 import { ReplayStore } from './replayStore';
 import { type Screen, Router } from './router';
 import type { FlightSession } from './session';
@@ -35,7 +36,9 @@ const showToast = (text: string, action = '閉じる', onclose: () => void = () 
 
 const start = (): void => {
   const stage = new Stage(document.getElementById('stage') as HTMLCanvasElement);
-  const storage = new AppStorage(browserStore());
+  const store = browserStore();
+  const storage = new AppStorage(store);
+  const drafts = new DraftStore(store);
   const router = new Router(uiRoot);
   const replays = new ReplayStore();
   let replay: ReplayScreen | null = null;
@@ -57,24 +60,42 @@ const start = (): void => {
     }
   };
   const shown = new Set<string>();
+  /** ほかのタブが保存した内容を取り込む */
+  const refresh = (): void => {
+    ctx.designs = storage.loadDesigns();
+    const best = storage.loadBest();
+    if (best && (!ctx.best || best.distance > ctx.best.distance)) ctx.best = best;
+    const now = ctx.designs.find((d) => d.id === ctx.design.id);
+    if (now) ctx.design = now;
+    else if (!SAMPLES.some((s) => s.id === ctx.design.id)) ctx.design = SAMPLE_GLIDER;
+  };
+  const openEditor = (state: EditorState): void => { ctx.editor = state; show(editorScreen(ctx, state)); };
+  const editorFrom = (draft: Draft): EditorState => {
+    if (draft.guided) fromScratch.add(draft.design.id);
+    const saved = ctx.designs.find((d) => d.id === draft.design.id);
+    const state = new EditorState(saved ?? draft.base, saved !== undefined);
+    state.change(draft.design);
+    state.resumed = true;
+    return state;
+  };
 
   const ctx: AppContext = {
-    stage, storage, replays, settings: storage.loadSettings(), best: storage.loadBest(),
+    stage, storage, replays, drafts, settings: storage.loadSettings(), best: storage.loadBest(),
     design: SAMPLE_GLIDER, designs: storage.loadDesigns(), editor: null, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: new Set(),
-    goHome: () => { flight = null; last = null; show(homeScreen(ctx)); flushNotices(); },
+    goHome: () => { flight = null; last = null; refresh(); show(homeScreen(ctx)); flushNotices(); },
     goLaunch: () => { flight = null; last = null; show(launchScreen(ctx)); },
     goFlight: () => { flight = flightScreen(ctx); last = flight.session; show(flight); },
     goResult: (session) => {
       flight = null;
       const info = { id: `replay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, date: new Date().toISOString() };
       const recorded = session.replay(info);
+      refresh();
       const before = ctx.best;
       const after = updateBest(before, session.sim.result!, makeTuning(ctx.testOptions.tuning).rules, {
         designName: session.design.name, method: session.method, date: info.date,
       });
       if (after !== before) {
-        ctx.best = after;
-        storage.saveBest(after);
+        ctx.best = after && storage.saveBest(after);
       }
       if (recorded) {
         void replays.save(recorded).then((ok) => {
@@ -99,9 +120,15 @@ const start = (): void => {
       if (ctx.editor?.design.id !== design.id) {
         const sample = SAMPLES.some((s) => s.id === design.id);
         if (kind === 'empty') fromScratch.add(design.id);
-        ctx.editor = new EditorState(sample ? copyDesign(design, newDesignId(), `${design.name}の改造`) : design, !sample && kind === undefined);
+        const draft = kind === undefined && !sample ? drafts.find(design.id) : null;
+        ctx.editor = draft ? editorFrom(draft) : new EditorState(sample ? copyDesign(design, newDesignId(), `${design.name}の改造`) : design, !sample && kind === undefined);
       }
-      show(editorScreen(ctx, ctx.editor!));
+      openEditor(ctx.editor!);
+    },
+    resumeDraft: (draft) => {
+      flight = null;
+      last = null;
+      openEditor(editorFrom(draft));
     },
     goViewCheck: () => {
       if (!ctx.editor) return;
@@ -109,17 +136,17 @@ const start = (): void => {
       show(check);
     },
     saveDesign: (design) => {
-      const rest = ctx.designs.filter((d) => d.id !== design.id);
-      if (rest.length >= MAX_DESIGNS) return { ok: false, text: `保存できる機体は ${MAX_DESIGNS} 機までです。ホームから開いて、使わない機体を削除してください。` };
-      ctx.designs = [design, ...rest];
+      const done = storage.putDesign(design);
+      if (!done) return { ok: false, text: `保存できる機体は ${MAX_DESIGNS} 機までです。ホームから開いて、使わない機体を削除してください。` };
+      ctx.designs = storage.loadDesigns();
       // 端末に残せなくても、開いている間は使える
-      const stored = storage.saveDesigns(ctx.designs);
-      return { ok: true, text: stored ? `「${design.name}」を保存しました。` : '端末に保存できませんでした。ページを閉じるまでは使えます。' };
+      return { ok: true, text: done.stored ? `「${design.name}」を保存しました。` : '端末に保存できませんでした。ページを閉じるまでは使えます。' };
     },
     removeDesign: (id) => {
-      ctx.designs = ctx.designs.filter((d) => d.id !== id);
       if (ctx.editor?.design.id === id) ctx.editor = null;
-      storage.saveDesigns(ctx.designs);
+      storage.removeDesign(id);
+      drafts.remove(id);
+      ctx.designs = storage.loadDesigns();
       if (ctx.design.id === id) ctx.design = SAMPLE_GLIDER;
     },
     isDerived: (id) => !fromScratch.has(id),

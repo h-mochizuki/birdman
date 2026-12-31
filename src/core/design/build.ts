@@ -74,6 +74,8 @@ export interface ControlInfo {
   part: ControlPart; area: number;
   /** 舵の翼弦の平均 */
   chord: number;
+  /** 動く角度が 0 度でなく、付ける翼の範囲に掛かっているか */
+  movable: boolean;
   /** つながっているワイヤーと、その係数 */
   wires: { id: string; pitchGain: number; turnGain: number; strength: number }[];
 }
@@ -364,7 +366,7 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
       const len = host ? (host.type !== 'vTail' && host.side === 'both' ? host.span / 2 : host.span) : 0;
       const chord = host ? chordAt(host, (part.from + part.to) / 2) * part.chordRatio : 0;
       return {
-        part, chord, area: (part.to - part.from) * len * halves * chord,
+        part, chord, movable: part.maxDeg > 0 && sections.some((s) => s.controls.some((c) => c.controlId === part.id)), area: (part.to - part.from) * len * halves * chord,
         wires: mine.map((w) => ({ id: w.id, pitchGain: w.pitchGain, turnGain: w.turnGain, strength: wireStrength(w.diameter, tuning) })),
       };
     }),

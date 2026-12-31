@@ -133,11 +133,16 @@ export function poseCraft(model: CraftModel, pose: PoseState = FLIGHT_POSE): Pos
   }
   // 体重移動に伴って伸ばした手足の抵抗。動いた量に比例させる
   const max = model.tuning.pilot.shiftMax[model.posture];
+  // 腕が空いている体では、開いた手足の面を傾ける。前からの風で、曲がる側が後ろと下へ押される。
+  // 走る姿勢では体の長い軸が前へ傾いていて、後ろへ押すだけでは、軸のまわりに回って逆側へ傾く
+  const { run, flight } = model.tuning.pilot.limbTiltDeg;
+  const tilt = model.canFlap && !model.body.some((b) => b.armOut) ? (run + (flight - run) * blend) * DEG : 0;
+  const sideAxes: [Vec3, Vec3, Vec3] = [AXES[0], vec(0, Math.cos(tilt), Math.sin(tilt)), vec(0, -Math.sin(tilt), Math.cos(tilt))];
   const limb = (share: number, pos: Vec3, vertical: boolean): void => {
     if (share <= 1e-6) return;
     const s = (vertical ? model.tuning.pilot.limbCdA : model.tuning.pilot.limbCdASide) * share;
     drags.push({
-      partId: null, unit: 'whole', segment: null, pos, axes: AXES, cda: vec(0, vertical ? s : 0, s), velocity: ZERO,
+      partId: null, unit: 'whole', segment: null, pos, axes: vertical ? AXES : sideAxes, cda: vec(0, vertical ? s : 0, s), velocity: ZERO,
     });
   };
   const fz = pose.bodyShift.z / max.z;

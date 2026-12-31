@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { type CourseState, advanceCourse, courseDistance, crossingText, turnGate } from '../../src/core/course';
+import { type CourseState, advanceCourse, courseDistance, crossingText, homeDirection, turnGate } from '../../src/core/course';
 import { SAMPLE_GLIDER, SAMPLE_PROP } from '../../src/core/design/samples';
-import { attitudeDeg, vec } from '../../src/core/math';
+import { DEG, attitudeDeg, quatFromAxisAngle, vec } from '../../src/core/math';
 import { createSimulation, levelStart } from '../../src/core/physics/sim';
 import { TUNING, makeTuning } from '../../src/core/tuning';
 import { turnPilot } from './autopilot';
@@ -47,6 +47,17 @@ describe('折り返しの判定と距離', () => {
     expect(dist([[0, 499], [0, 700]])).toBe(500);
     expect(dist([[0, 499], [0, 510], [400, 300]])).toBe(700);
     expect(dist([[0, 499], [0, 510], [0, -200]])).toBe(1000);
+  });
+  test('発進地点の向きを、機首から見た 8 方向で返す。傾きと機首の上下には左右されない', () => {
+    const facing = (rightDeg: number) => quatFromAxisAngle(vec(0, 1, 0), -rightDeg * DEG);
+    expect(homeDirection(vec(0, 10, -500), facing(0))).toBe(180);
+    expect(homeDirection(vec(0, 10, -500), facing(180))).toBe(0);
+    expect(homeDirection(vec(0, 10, -500), facing(90))).toBe(90); // 右へ 90 度曲がると、発進地点は右
+    expect(homeDirection(vec(0, 10, -500), facing(-90))).toBe(-90);
+    expect(homeDirection(vec(300, 10, -300), facing(0))).toBe(-135); // 右へ流されていれば、左後ろ
+    expect(homeDirection(vec(0, 10, -500), facing(135))).toBe(45);
+    expect(homeDirection(vec(0, 10, -500), quatFromAxisAngle(vec(1, 0, 0), 30 * DEG))).toBe(180);
+    expect(homeDirection(vec(0, 10, -500), quatFromAxisAngle(vec(0, 0, 1), 40 * DEG))).toBe(180);
   });
   test('設定値を変えると、判定、距離、目印の位置のすべてが変わる', () => {
     const near = makeTuning({ rules: { turnDistance: 100, turnHalfWidth: 5 } }).rules;

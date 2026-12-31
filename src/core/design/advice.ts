@@ -6,7 +6,7 @@ import { BODY_LOAD_PARTS, bodyLoad, bodyLoads, partLoads, stepFlex } from '../ph
 import { effectiveControls } from '../physics/control';
 import { FLIGHT_POSE, type PosedCraft, poseCraft, updateFlex } from '../physics/pose';
 import { TUNING, type Tuning } from '../tuning';
-import { readableInstruments } from '../instruments';
+import { instrumentLegibility, isReadable } from '../instruments';
 import { type CraftModel, buildCraft } from './build';
 import { BODY_NAMES, breakName } from './names';
 import type { Design } from './types';
@@ -141,6 +141,7 @@ const wiringAdvice = (design: Design, model: CraftModel): Advice[] => {
   const warn = (text: string, partId?: string): void => { out.push({ level: 'warn', text, ...(partId ? { partId } : {}) }); };
   for (const c of model.controls) {
     if (!c.wires.some((w) => w.pitchGain !== 0 || w.turnGain !== 0)) warn(`${c.part.name}が操縦者とつながっていないため、動きません。「つなぎ方」でつなげます。`, c.part.id);
+    else if (!c.movable) warn(`${c.part.name}は${c.part.maxDeg > 0 ? '翼のない側に付いている' : '「最大の角度」が 0 度の'}ため、動きません。`, c.part.id);
   }
   const e = effectiveControls(model, new Set());
   if (!e.pitch || !e.turn) {
@@ -158,12 +159,18 @@ const wiringAdvice = (design: Design, model: CraftModel): Advice[] => {
   return out;
 };
 const viewAdvice = (design: Design): Advice[] => {
-  const portrait = new Set(readableInstruments(design, 375 / 667).map((p) => p.id));
-  const landscape = new Set(readableInstruments(design, 16 / 9).map((p) => p.id));
-  return design.parts.flatMap((p): Advice[] => {
-    if (p.type !== 'instrument' || (portrait.has(p.id) && landscape.has(p.id))) return [];
-    const when = portrait.has(p.id) ? '横向きの画面では' : landscape.has(p.id) ? '縦向きの画面では' : '';
-    return [{ level: 'warn', text: `${p.name}は${when}操縦者から読めません。「視界の確認」で位置を見てください。`, partId: p.id }];
+  const landscape = instrumentLegibility(design, 16 / 9);
+  return instrumentLegibility(design, 375 / 667).flatMap(({ part, state }, i): Advice[] => {
+    const wide = landscape[i]!.state;
+    if (state === 'readable' && wide === 'readable') return [];
+    if (state === 'hidden' || wide === 'hidden') {
+      return [{ level: 'warn', text: `${part.name}は手前のパーツに隠れて、操縦者から読めません。「視界の確認」で位置を見てください。`, partId: part.id }];
+    }
+    if (isReadable(state) && isReadable(wide)) {
+      return [{ level: 'warn', text: `${part.name}は、まっすぐ飛ぶ間は操縦者の腕の陰になり、見えにくい位置にあります。「視界の確認」で位置を見てください。`, partId: part.id }];
+    }
+    const when = isReadable(state) ? '横向きの画面では' : isReadable(wide) ? '縦向きの画面では' : '';
+    return [{ level: 'warn', text: `${part.name}は${when}操縦者から読めません。「視界の確認」で位置を見てください。`, partId: part.id }];
   });
 };
 
