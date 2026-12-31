@@ -1,6 +1,6 @@
 # birdman 設計書
 
-版: 1.0 / 更新日: 2026-12-31 / 対象: [requirements.md](requirements.md) 版 0.11、[acceptance.md](acceptance.md)
+版: 1.1 / 更新日: 2026-12-31 / 対象: [requirements.md](requirements.md) 版 0.12、[acceptance.md](acceptance.md)
 
 開発段階 0〜7 を実装するための設計の正本です。数値は初期値で、実装時の調整を前提とします。性能の数値は手計算で、シミュレーションでは未確認です。
 
@@ -19,6 +19,7 @@
 | 漕ぎ | タップの速さが脚の目標回転数になる | タップごとの力積は、ギア比と重さの関係が分かりにくい |
 | 画面 | DOM と CSS を 3D の上に重ねる | UI フレームワークは許可された依存にない |
 | リプレイの保存 | IndexedDB に状態の記録を保存 | 再計算は AC-6-04 を満たせない。localStorage は容量が足りない |
+| 折り返しの判定 | 前後の刻みを結ぶ線分と、範囲のある線との交差 | 刻みごとの位置だけで見ると、線を越えた瞬間の横のずれがわずかに狂う。目印を中心とする円は、線を越えなくても通過になり、AC-7-05 に合わない |
 
 ## 2. 構成
 
@@ -159,8 +160,9 @@ interface SimState {
   pedalRpm: number; propRpm: number; thrust: number; legPower: number; legTorque: number;
   externalForce: number; rollingResistance: number;  // 発進時
   loads: BodyLoad[]; broken: BreakEvent[]; wingFlex: { partId: string; side: 'left' | 'right'; tip: number }[];
-  distance: number; turned: boolean; maxAlphaDeg: number;
+  distance: number; turned: boolean; lastCrossing: TurnCrossing | null; maxAlphaDeg: number;
 }
+interface TurnCrossing { time: number; x: number; passed: boolean }  // 線を発進地点の側から越えた記録（14 章）
 interface BodyLoad { part: BodyLoadPart; value: number; limit: number; unit: 'N' | 'N·m'; ratio: number }
 type BodyLoadPart = 'neck' | 'spine' | 'shoulderL' | 'shoulderR' | 'hipL' | 'hipR';
 interface BreakEvent { time: number; partId: string; unit: 'whole' | 'left' | 'right' | 'front' | 'rear' }
@@ -252,7 +254,7 @@ ms = ρ (π/4) c dS     ma_i = Σ ms n_i²     Ja_i = Σ ms ((r×n)_i)²
 2. 舵角、体重移動、飛行姿勢、腕の角度、しなりを更新する。
 3. 部位に合わせて要素の位置を変え、重量、重心、慣性を求め直す。
 4. 発進中は 8 章の 1 次元の式、飛行中は 6.1 の式で進める。
-5. 負荷を求め、破損、リタイア、着水、折り返しを判定する。
+5. 折り返しを判定し（14 章）、負荷を求めて、破損、リタイア、着水を判定する。
 
 重心が機体内で動いても、`p` と速度は変えず、基準点の位置を `p − R·cg` で求め直す。破損で重心が飛ぶときは、`p` を新しい重心の世界位置に移し、速度に `ω×Δr` を加える。
 
@@ -614,6 +616,8 @@ f = v² / (2d)
 - 抗力は 34 N、飛ぶのに必要な出力は 264 W。プロペラの効率（形状 0.88、誘導 0.97）と伝達 0.95 で割ると、脚の出力は **約 327 W**。
 - 毎分 90 回転では、プロペラは毎秒 2.41 回転、軸の出力は 348 W、脚の出力は 366 W、脚のトルクは 41 N·m。必要な出力を約 12% 上回り、わずかに上昇できる。
 - 体力の消費は毎秒 0.57 で、漕ぎだけなら約 174 秒もつ。500 m は約 64 秒（消費 約 37）、折り返して戻るまでの 1000 m と旋回 100 m で約 141 秒（消費 約 81）。舵の操作を加えても、**500 m の折り返しを通過し、戻る見込みがある**。
+- 範囲は左右 50 m で、発進地点から見て左右に約 5.7 度。横風 2 m/s を直さずに 64 秒流されると約 128 m ずれるため、目印へ向けた修正が要る。19 章の自動操縦の式なら、流され始めの横のずれは約 6 m に収まる。
+- 通り直しは、2 回の旋回と直線で約 250〜300 m、35〜40 秒（消費 約 20〜23）増える。通り直した後に発進地点まで戻りきる体力は残らないが、500 m を超える記録は狙える。
 - 60 kg の人が 366 W を 2 分以上保つのは、鍛えた人の水準にあたる。遊びやすさを優先した値とする。
 - 旋回: 傾き 12 度で半径約 30 m。翼端は約 2.5 m 下がるため、高度 4 m 以上で曲がる。
 - 翼根の曲げは定常で約 2100 N·m、限界は 6000 N·m（補強なし）。翼端のたわみは約 1.3 m。
@@ -624,13 +628,41 @@ f = v² / (2d)
 
 ## 14. 距離と記録
 
-`course.ts` の純粋な関数とする。`D = TUNING.rules.turnDistance`（500）。
+`course.ts` の純粋な関数とする。`D = tuning.rules.turnDistance`（500）、`W = tuning.rules.turnHalfWidth`（50）。位置はすべて基準点で見る。
 
-- 段階 1〜6 の距離: 発進地点から基準点までの水平の直線距離。段階 7 で次に置き換える。
-- 折り返し前: `max(0, s)`。`s ≥ D` に達した時点で `turned = true`。横位置は問わない。
-- 折り返し後: `D + clamp(D − s, 0, D)`。行き過ぎて戻る間は `D` のまま、発進地点より後ろへ飛んでも `2D` を超えない。
-- 飛行中の表示、結果、自己記録は、すべて `state.distance` を使う。目標のブイの位置も `D` から決める。
-- 折り返しの通過は、飛行中に短い文字で知らせる。
+```ts
+interface CourseState { turned: boolean; lastCrossing: TurnCrossing | null }
+type CourseRules = { turnDistance: number; turnHalfWidth: number };
+advanceCourse(state: CourseState, from: Vec3, to: Vec3, time: number, rules: CourseRules): CourseState
+courseDistance(position: Vec3, turned: boolean, rules: CourseRules): number
+turnGate(rules: CourseRules): { center: Vec3; left: Vec3; right: Vec3 }  // (0, 0, −D)、(∓W, 0, −D)
+```
+
+段階 1〜6 の距離は、発進地点から基準点までの水平の直線距離とする。段階 7 で次に置き換える。
+
+**通過の判定**: 飛行中の 1 刻み（1/120 秒）ごとに、直前の位置 `(x0, s0)` と今の位置 `(x1, s1)` から `advanceCourse` で求める。
+
+```
+線を越えた = s0 < D かつ s1 ≥ D        （発進地点の側から越えたときだけ）
+xc = x0 + (x1 − x0)·(D − s0)/(s1 − s0)   通過 = |xc| ≤ W + 1e-6
+```
+
+- 越えるたびに `lastCrossing = { time, x: xc, passed }` とする。通過なら `turned = true` とし、以後は判定せず、取り消さない。
+- 通過でなければ `turned` は false のまま。`s < D` まで戻って越え直せば、同じ式で再び判定する。回数は数えず、制限もない（18 章の飛行時間の上限は適用する）。
+- 線の向こう側から戻るときは、範囲内を通っても通過にしない（Q10）。
+- `1e-6` は計算の丸めを吸収するための値で、50 m ちょうどを範囲内にする。
+- 着水またはリタイアと同じ刻みで線を越えた場合は、通過の判定を先に行う。
+
+**距離**:
+
+| 状態 | 式 | 補足 |
+|---|---|---|
+| 通過前 | `clamp(s, 0, D)` | 範囲外で線を越えても `D` で止まる。手前へ戻れば減り、着水した位置で決まる（Q9） |
+| 通過後 | `D + clamp(D − s, 0, D)` | 行き過ぎて戻る間は `D` のまま。発進地点より後ろへ飛んでも `2D` を超えない |
+
+- 飛行中の表示、結果、自己記録は、すべて `state.distance` を使う。
+- 目印と範囲の両端は `turnGate` の位置に描く。判定と表示が同じ `D`、`W` を使うため、設定値を 1 か所変えれば両方に反映される。
+- `lastCrossing` が変わったら、飛行中に 4 秒間、短い文字で知らせる（`hud-turn`）。通過は「折り返し通過」、範囲外は「範囲外（右に 62 m）線の手前へ戻って越え直す」の形とする。左右は `x` の符号（正が右）、数値は目印からの横のずれ。
 
 `records.ts` の `updateBest(best, result, rules)`:
 
@@ -713,7 +745,16 @@ f = v² / (2d)
 
 - `craftMesh.ts` が `Design` から形を作り、`SimState` かリプレイの 1 コマを受けて位置を変える。性能の計算には何も返さない。
 - 湖面は 1 枚の平面に、Canvas で描いた波模様を繰り返して貼る。遠くは霧でぼかす。岸と山は低い多角形の輪とし、比叡山に似た稜線を片側に置く。発進台は足場の形にする。
-- 100 m ごとに小さなブイ、`D` に高さ 15 m の柱と旗、コースを横切る線を置く。
+- 100 m ごとに小さなブイを置く。折り返しの線と重なるものは省く。
+- 折り返しは `turnGate` の位置に置く。物理との当たり判定はない。
+
+| 場所 | 形 |
+|---|---|
+| 中心（目印） | 高さ 15 m、太さ 1.2 m の赤い柱と、幅 6 m、高さ 4 m の旗。目印は 1 か所だけ |
+| 範囲の両端 | 高さ 10 m、太さ 1.2 m の黄色い柱。旗は付けず、目印と見分ける |
+| 両端の間 | 水面に幅 2 m の白い線。範囲の外には延ばさない |
+
+- 柱と旗は、線の向こう側からも見えるように両面を描く。霧は `D` より 300 m 以上先から始め、発進台からも柱が見えるようにする。縦 667 px の縦向きの画面では、500 m 先の中心の柱は高さ約 14 px になる。
 - 影、反射、後処理は使わない。材質は `MeshLambertMaterial`、描画命令は 100 以下、三角形は 5 万以下を目安とする。
 - 画素の倍率は 1.5 を上限とする。品質が「自動」のとき、2 秒の平均が 40 fps を下回れば 1.0、さらに下回れば 0.75 に落とす。
 - 壊れたパーツは、別の飾りとして落下させる。物理には影響しない。
@@ -724,10 +765,14 @@ f = v² / (2d)
 ```ts
 interface Replay {
   schema: 1; id: string; date: string; design: Design; method: LaunchMethod;
-  turnDistance: number; result: FlightResult;
+  turnDistance: number; turnHalfWidth: number; result: FlightResult;
   rate: 20; frameCount: number; endTime: number;
   controlIds: string[]; flexIds: string[];
-  events: { time: number; kind: 'takeoff' | 'break' | 'turn' | 'end'; data?: BreakEvent }[];
+  events: (
+    | { time: number; kind: 'takeoff' | 'end' }
+    | { time: number; kind: 'break'; data: BreakEvent }
+    | { time: number; kind: 'turn'; data: TurnCrossing }   // 線を越えるたびに 1 件。範囲外も含む
+  )[];
   frames: ArrayBuffer;
 }
 ```
@@ -737,7 +782,7 @@ interface Replay {
 - サンプル機で 1 コマ約 46 バイト、1 秒約 0.9 KB、5 分で約 280 KB。
 - 保存は、終了したフライトごとに自動で行う。**20 件、合計 20 MB** を上限とし、超えたら古い順に消す。一覧から手動でも消せる。直前のフライトは保存に失敗しても、メモリから再生できる。
 - 1 回の飛行は 900 秒を上限とし、その時点の位置で着水と同じ扱いにする。
-- 再生は記録だけを使い、`physics/` を呼ばない。機体の形は保存した `design`、折り返しの位置は保存した `turnDistance` から作る。計器の値も記録から求める。
+- 再生は記録だけを使い、`physics/` を呼ばない。機体の形は保存した `design`、折り返しの位置と範囲は、保存した `turnDistance` と `turnHalfWidth` を `turnGate` に渡して作る。距離はコマの値、通過の知らせは `turn` の記録を使い、判定し直さない。計器の値も記録から求める。
 - 再生画面は、再生と停止、時刻の移動、1 倍、2 倍、4 倍、視点の切り替えを持つ。外からの視点は、機体の斜め後ろ 15 m から追い、ドラッグで回せる。
 - 読めない記録は一覧から除き、ほかに影響させない。
 
@@ -766,6 +811,7 @@ interface TestApi {
   setOptions(o: { wind?: Vec3; tuning?: DeepPartial<Tuning>; effects?: Partial<Effects> }): void; // 次の発進から
   camera(): { position: Vec3; q: Quat; fovDeg: number; aspect: number };
   project(point: Vec3): { x: number; y: number; visible: boolean };  // 機体座標から画面へ
+  turnGate(): { name: 'center' | 'left' | 'right'; position: Vec3; x: number; y: number; visible: boolean }[]; // 描画中の柱の世界座標と、画面での位置
   readableInstruments(): { partId: string; text: string }[];
   replayState(): { time: number; position: Vec3; q: Quat; broken: BreakEvent[]; view: 'pilot' | 'outside' } | null;
 }
@@ -778,7 +824,7 @@ interface TestApi {
 |---|---|
 | ホーム | `craft-<id>`、`best`、`to-launch`、`to-editor`、`new-design`、`to-replays`、`to-settings` |
 | 発進 | `method-run`、`method-push`、`method-catapult`、`wind`、`launch` |
-| 飛行 | `flight-view`、`hud-distance`、`hud-stamina`、`abort` |
+| 飛行 | `flight-view`、`hud-distance`、`hud-stamina`、`hud-turn`、`abort` |
 | 結果 | `result-distance`、`result-best`、`result-cause`、`result-impact`、`result-injury`、`retry`、`to-editor`、`to-replay`、`to-home` |
 | 設計 | `add-<種類>`、`part-<id>`、`delete-part`、`field-<項目>`、`posture-<値>`、`attach-mode`、`attach-point`、`summary-mass`、`summary-cg`、`summary-area`、`save`、`fly`、`to-view-check` |
 | 視界の確認 | `tilt-pitch`、`tilt-roll`、`instrument-<id>` |
@@ -787,7 +833,12 @@ interface TestApi {
 
 サンプル機の `id` は `sample-glider`、`sample-prop`、`sample-arm`、`sample-body`。
 
-AC-7-03 の自動操縦の例: 毎分 90 回転でタップし、縦は `pitch = clamp(0.1·(目標高度 − 高度) − 0.5·上昇率, −0.4, 0.4)`、左右は目標の傾き（直進 0、折り返し後は 12 度）との差に比例させる。目標高度は 8 m。
+AC-7-03 の自動操縦の例: 毎分 90 回転でタップし、縦は `pitch = clamp(0.1·(目標高度 − 高度) − 0.5·上昇率, −0.4, 0.4)`、左右は目標の傾きとの差に比例させる。目標高度は 8 m。目標の傾き（度、右が正）は次のとおり。
+
+- 通過前: `clamp(−(0.1·x + 1.4·vx), −8, 8)`。`x` は横の位置（m）、`vx` は横の速度（m/s、世界座標）。コースの中心へ戻り、横風があっても範囲内で線を越える。
+- 通過後: 12 度。機首が発進地点の方を向いたら 0 度にして直進する。
+
+係数は手計算（周期 約 48 秒、減衰比 約 0.9）で、実装時に調整してよい。
 
 ## 20. 実装の区切り
 
@@ -800,7 +851,7 @@ AC-7-03 の自動操縦の例: 毎分 90 回転でタップし、縦は `pitch =
 | 2 | 4 | エディタ、設計の保存、計器、視界の確認、車輪の効果、翼同士の干渉の確認 |
 | 2 | 5 | 負荷、破損、補強、しなり、着水の衝撃と怪我、フロート、結果の表示 |
 | 2 | 6 | リプレイの記録、保存、再生 |
-| 2 | 7 | 折り返しの距離と表示 |
+| 2 | 7 | 折り返しの判定、距離、目印と範囲の表示、通過の知らせ |
 
 - 1 回目から、4 章の型をすべて定義し、`buildCraft` は全種類のパーツの重量と抵抗を扱う。未実装の値は、空の配列か 0 を返す。
 - 翼同士の干渉は、尾翼のつり合いに影響するため、1 回目で実装する。走行抵抗も 1 回目から入れ、車輪の判定だけを 2 回目とする。
@@ -882,10 +933,12 @@ AC-7-03 の自動操縦の例: 毎分 90 回転でタップし、縦は `pitch =
 | AC-5-14 | 11.4、19 `floatCushion` |
 | AC-5-15 | 14 `recordRetired` |
 | AC-6-01、AC-6-02、AC-6-03、AC-6-04 | 18 |
-| AC-7-01 | 14、17 |
-| AC-7-02 | 14 |
+| AC-7-01 | 14 `turnGate`、17、19 `turnGate()` |
+| AC-7-02 | 14 `courseDistance` |
 | AC-7-03 | 13.3、19 の自動操縦の例 |
 | AC-7-04 | 14 |
+| AC-7-05 | 14 `advanceCourse` |
+| AC-7-06 | 14 `advanceCourse`、`courseDistance` |
 
 ## 22. 残るリスク
 
@@ -893,5 +946,6 @@ AC-7-03 の自動操縦の例: 毎分 90 回転でタップし、縦は `pitch =
 |---|---|---|
 | サンプル機のつり合いは手計算だけで確かめた | 失速や急降下から始まるおそれ | 13.4 の手順で確認、調整する |
 | 長い翼はラダーだけでは曲がりにくい | AC-7-03 を満たせないおそれ | 上反角を 8 度まで増やす。足りなければ、外側にエルロンを加える |
+| 横風の中で、範囲内に戻す操作が間に合うかは手計算だけで確かめた | AC-7-03 を満たせないおそれ | 横風 2 m/s でも自動操縦を試す。足りなければ上の行と同じ対処をとり、範囲の値は変えない |
 | 自走は離陸が遅い（プロペラ機で 6.4 m/s） | 離陸直後に失速するおそれ | `launchPitchDeg` を −3 度まで下げる。式は変えない |
 | 実機での 30 fps は、ヘッドレスでは確認できない | AC-1-16 は未検証として残る | 実機の確認をまとめ役に依頼する |
