@@ -2,7 +2,9 @@ import type { Screen } from '../app/router';
 import type { FlightSession } from '../app/session';
 import { BODY_NAMES, breakName } from '../core/design/names';
 import type { BodyLoad } from '../core/physics/loads';
-import { isRecordable, updateBest } from '../core/records';
+import { crossingText } from '../core/course';
+import { isRecordable } from '../core/records';
+import type { Replay } from '../core/replay';
 import { makeTuning } from '../core/tuning';
 import { type AppContext, methodName } from './context';
 import { button, el, meters } from './dom';
@@ -11,18 +13,12 @@ import { panelShift } from './preview';
 const INJURY = { none: 'なし', light: '軽い', heavy: '重い' } as const;
 const loadText = (l: BodyLoad): string => `${BODY_NAMES[l.part]} ${l.value.toFixed(0)} ${l.unit}（限界 ${l.limit} ${l.unit}）`;
 
-export const resultScreen = (ctx: AppContext, session: FlightSession): Screen => {
+export const resultScreen = (ctx: AppContext, session: FlightSession, replay: Replay | null, isNew: boolean): Screen => {
   const result = session.sim.result!;
   const { rules } = makeTuning(ctx.testOptions.tuning);
-  const before = ctx.best;
-  const after = updateBest(before, result, rules, {
-    designName: session.design.name, method: session.method, date: new Date().toISOString(),
-  });
-  const isNew = after !== before;
-  if (isNew) {
-    ctx.best = after;
-    ctx.storage.saveBest(after);
-  }
+  ctx.stage.show(session.design);
+  ctx.stage.setCourse(rules);
+  const crossing = session.state.lastCrossing;
   const row = (name: string, value: string, testid?: string): HTMLElement =>
     el('div', { class: 'row' }, el('dt', {}, name), el('dd', { testid }, value));
   const retired = result.outcome === 'retired';
@@ -37,14 +33,16 @@ export const resultScreen = (ctx: AppContext, session: FlightSession): Screen =>
         ...(cause ? [row('けがの原因', loadText(cause), 'result-cause')] : []),
         ...(impact ? [row('着水のけが', INJURY[impact.injury], 'result-injury'), row('着水の衝撃', loadText(impact.worst), 'result-impact')] : []),
         ...(broken.length > 0 ? [row('壊れた所', broken.join('、'), 'result-broken')] : []),
+        ...(crossing ? [row('折り返し', crossing.passed ? '通過' : crossingText(crossing).split('）')[0]! + '）', 'result-turn')] : []),
         row('自己記録', ctx.best ? meters(ctx.best.distance) : 'なし', 'result-best'),
         row('機体', session.design.name),
         row('発進', `${methodName(session.method)}・離陸 ${result.takeoffSpeed.toFixed(1)} m/s`),
         row('飛行時間', `${result.time.toFixed(1)} 秒`)),
-      el('div', { class: 'actions' },
+      el('div', { class: 'actions sub' },
+        replay && button('リプレイ', 'to-replay', () => ctx.goReplay(replay, () => ctx.showResult(session, replay, isNew))),
         button('設計を直す', 'to-editor', () => ctx.goEditor(session.design)),
-        button('ホーム', 'to-home', () => ctx.goHome()),
-        button('再挑戦', 'retry', () => ctx.goLaunch(), 'primary'))),
+        button('ホーム', 'to-home', () => ctx.goHome())),
+      el('div', { class: 'actions' }, button('再挑戦', 'retry', () => ctx.goLaunch(), 'primary'))),
   );
   const frame = session.frame();
   frame.position = { ...frame.position, y: Math.max(0.15, frame.position.y) };

@@ -1,5 +1,7 @@
-// 琵琶湖の景色（docs/design.md 17 章）。湖面、岸、山、発進台、100 m ごとのブイ。
+// 琵琶湖の景色（docs/design.md 17 章）。湖面、岸、山、発進台、100 m ごとのブイ、折り返しの目印。
 import * as THREE from 'three';
+import { type CourseRules, turnGate } from '../core/course';
+import type { Vec3 } from '../core/math';
 import { TUNING } from '../core/tuning';
 
 const HAZE = 0xcfe2ec;
@@ -85,9 +87,14 @@ export class Environment {
   private readonly water: THREE.Mesh;
   private readonly waterMap = waterTexture();
   private readonly far = new THREE.Group();
+  private readonly course = new THREE.Group();
+  private rules: CourseRules | null = null;
+  private poles: { name: 'center' | 'left' | 'right'; object: THREE.Object3D }[] = [];
+
+  private readonly fog = new THREE.Fog(HAZE, 250, 2300);
 
   constructor(scene: THREE.Scene) {
-    scene.fog = new THREE.Fog(HAZE, 250, 2300);
+    scene.fog = this.fog;
     scene.add(new THREE.HemisphereLight(0xffffff, 0x7fa6b8, 2.1));
     const sun = new THREE.DirectionalLight(0xfff2dc, 2);
     sun.position.set(-60, 100, 50);
@@ -121,7 +128,8 @@ export class Environment {
     this.group.add(this.water);
     this.addShore();
     this.addPlatform();
-    this.addBuoys();
+    this.group.add(this.course);
+    this.setCourse(TUNING.rules);
   }
 
   /** 発進台の後ろの浜と松林 */
@@ -182,8 +190,27 @@ export class Environment {
     this.group.add(pier, mesh);
   }
 
-  private addBuoys(): void {
-    const count = 20;
+  /** 折り返しの位置と範囲に合わせて、目印とブイを置き直す。判定と同じ設定値を渡す */
+  setCourse(rules: CourseRules): void {
+    if (this.rules?.turnDistance === rules.turnDistance && this.rules.turnHalfWidth === rules.turnHalfWidth) return;
+    this.rules = { turnDistance: rules.turnDistance, turnHalfWidth: rules.turnHalfWidth };
+    this.course.traverse((o) => {
+      if (!(o instanceof THREE.Mesh || o instanceof THREE.Sprite)) return;
+      const m = o.material as THREE.Material & { map?: THREE.Texture | null };
+      m.map?.dispose();
+      m.dispose();
+      if (o instanceof THREE.Mesh) (o.geometry as THREE.BufferGeometry).dispose();
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+    });
+    this.course.clear();
+    this.fog.near = Math.max(250, rules.turnDistance / 3); // 目印が霧で見えなくならないようにする
+    this.addBuoys(rules.turnDistance);
+    this.addGate(rules);
+  }
+  /** 折り返しより手前だけに置く。先に数字があると、記録する距離と食い違う */
+  private addBuoys(turnDistance: number): void {
+    const count = Math.min(20, Math.ceil(turnDistance / 100 - 1e-9) - 1);
+    if (count < 1) return;
     const buoys = new THREE.InstancedMesh(new THREE.SphereGeometry(0.8, 12, 8), lambert(0xf26b21), count * 2);
     const m = new THREE.Matrix4();
     for (let i = 0; i < count; i++) {
@@ -191,13 +218,43 @@ export class Environment {
         m.makeTranslation(x, 0.3, -(i + 1) * 100);
         buoys.setMatrixAt(i * 2 + k, m);
       }
-      if (i < 15) {
-        const s = label(`${(i + 1) * 100}`);
-        s.position.set(18, 3, -(i + 1) * 100);
-        this.group.add(s);
-      }
+      const s = label(`${(i + 1) * 100}`);
+      s.position.set(18, 3, -(i + 1) * 100);
+      this.course.add(s);
     }
-    this.group.add(buoys);
+    this.course.add(buoys);
+  }
+  /** 折り返しの目印（赤い柱と旗）、範囲の両端（黄色い柱）、その間の線 */
+  private addGate(rules: CourseRules): void {
+    const gate = turnGate(rules);
+    const pole = (at: Vec3, height: number, color: number): THREE.Group => {
+      const g = new THREE.Group();
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, height + 1, 12), lambert(color));
+      post.position.y = height / 2 - 0.5;
+      g.position.set(at.x, at.y, at.z);
+      g.add(post);
+      this.course.add(g);
+      return g;
+    };
+    const center = pole(gate.center, 15, 0xd81e1e);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(6, 4), new THREE.MeshLambertMaterial({ color: 0xd81e1e, side: THREE.DoubleSide }));
+    flag.position.set(3.6, 13, 0);
+    center.add(flag);
+    this.poles = [
+      { name: 'center', object: center },
+      { name: 'left', object: pole(gate.left, 10, 0xf5c400) }, { name: 'right', object: pole(gate.right, 10, 0xf5c400) },
+    ];
+    // 遠くでは湖面との前後が分からなくなるため、少し厚みを付ける
+    const line = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.1, 2 * rules.turnHalfWidth), 0.5, 2), lambert(0xffffff));
+    line.position.set(0, 0.25, gate.center.z);
+    this.course.add(line);
+  }
+  /** 描いている柱の、水面での位置 */
+  gate(): { name: 'center' | 'left' | 'right'; position: Vec3 }[] {
+    return this.poles.map(({ name, object }) => {
+      const p = object.getWorldPosition(new THREE.Vector3());
+      return { name, position: { x: p.x, y: p.y, z: p.z } };
+    });
   }
 
   /** 遠景と湖面を、視点に合わせて動かす */

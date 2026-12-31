@@ -18,7 +18,7 @@ export class AppStorage {
   readonly notices: string[] = [];
   constructor(private readonly store: Store | null) {}
 
-  private notify(text: string): void {
+  notify(text: string): void {
     if (!this.notices.includes(text)) this.notices.push(text);
   }
   private read<T>(key: string, initial: unknown, parse: (v: Obj) => T | undefined): T | undefined {

@@ -2,7 +2,7 @@
 // 状態を書き換えて結果を作る関数は置かない。
 import type { Quat, Vec3 } from '../core/math';
 import { add, rotate } from '../core/math';
-import type { FlightResult, SimOptions, SimState } from '../core/physics/sim';
+import type { BreakEvent, FlightResult, SimOptions, SimState } from '../core/physics/sim';
 import { type ViewCamera, projectPoint } from '../core/view';
 
 export interface TestSource {
@@ -16,11 +16,15 @@ export interface TestSource {
   /** 表示中の機体の位置と姿勢 */
   pose(): { position: Vec3; q: Quat } | null;
   readableInstruments(): { partId: string; text: string }[];
+  /** 描いている折り返しの柱の、水面での位置 */
+  gate(): { name: 'center' | 'left' | 'right'; position: Vec3 }[];
+  replayState(): { time: number; position: Vec3; q: Quat; broken: BreakEvent[]; view: 'pilot' | 'outside' } | null;
 }
-export interface TestApi extends TestSource {
+export interface TestApi extends Omit<TestSource, 'gate'> {
   /** 機体座標の点を画面へ。x と y は −1〜1（右と上が正） */
   project(point: Vec3): { x: number; y: number; visible: boolean };
-  replayState(): null;
+  /** 折り返しの柱の世界座標と、画面での位置 */
+  turnGate(): { name: 'center' | 'left' | 'right'; position: Vec3; x: number; y: number; visible: boolean }[];
 }
 declare global {
   interface Window { __birdman?: TestApi }
@@ -43,6 +47,7 @@ export const installTestHook = (source: TestSource): void => {
     },
     pose: () => copy(source.pose()),
     readableInstruments: () => source.readableInstruments(),
-    replayState: () => null, // 段階 6 でリプレイを加える
+    replayState: () => copy(source.replayState()),
+    turnGate: () => source.gate().map((g) => ({ ...g, ...projectPoint(g.position, source.camera()) })),
   };
 };

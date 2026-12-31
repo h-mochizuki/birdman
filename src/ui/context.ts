@@ -4,13 +4,16 @@ import type { Design, LaunchMethod } from '../core/design/types';
 import { type Vec3, vec } from '../core/math';
 import type { BestRecord } from '../core/records';
 import type { FlightSession } from '../app/session';
+import type { ReplayStore } from '../app/replayStore';
 import type { AppStorage, Settings } from '../app/storage';
+import type { Replay } from '../core/replay';
 import type { Stage } from '../render/scene';
 import type { EditorState } from './editor/state';
 
 export interface AppContext {
   readonly stage: Stage;
   readonly storage: AppStorage;
+  readonly replays: ReplayStore;
   settings: Settings;
   best: BestRecord | null;
   design: Design;
@@ -29,6 +32,11 @@ export interface AppContext {
   goLaunch(): void;
   goFlight(): void;
   goResult(session: FlightSession): void;
+  /** 結果の画面を開き直す。リプレイから戻るときに使う */
+  showResult(session: FlightSession, replay: Replay | null, isNewBest: boolean): void;
+  goReplays(): void;
+  /** back が list なら一覧へ、そうでなければその処理で戻る */
+  goReplay(replay: Replay, back: 'list' | (() => void)): void;
   goSettings(): void;
   /** サンプル機は写しを編集する。new は、まだ保存していない新しい機体 */
   goEditor(design: Design, kind?: 'new' | 'empty'): void;

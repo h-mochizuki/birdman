@@ -142,9 +142,10 @@ describe('発進', () => {
       expect(Math.hypot(cgs[0]!.y - cgs[200]!.y, cgs[0]!.z - cgs[200]!.z)).toBeGreaterThan(0.02);
     }
   });
-  test('距離は発進地点から着水地点までの水平の直線距離', () => {
+  test('折り返す前の距離は、コースの方向に進んだ分だけで、横へ飛んだ分を含まない', () => {
     const r = flight(SAMPLE_GLIDER, 'push', { pilot: () => ({ turn: 0.5 }) }).result!;
-    expect(r.distance).toBeCloseTo(Math.hypot(r.position.x, r.position.z), 9);
+    expect(Math.abs(r.position.x)).toBeGreaterThan(1);
+    expect(r.distance).toBeCloseTo(-r.position.z, 9);
   });
   test('風の強さは 3 m/s に制限される', () => {
     const d = (z: number) => flight(SAMPLE_BODY, 'push', { options: { wind: vec(0, 0, z) } }).result!.distance;

@@ -3,6 +3,8 @@ import { instrumentText, instrumentValues, readableInstruments } from '../core/i
 import { SAMPLES, SAMPLE_GLIDER } from '../core/design/samples';
 import { copyDesign } from '../core/design/edit';
 import { vec } from '../core/math';
+import { updateBest } from '../core/records';
+import { makeTuning } from '../core/tuning';
 import { pilotCamera } from '../core/view';
 import { Stage } from '../render/scene';
 import { type AppContext, newDesignId } from '../ui/context';
@@ -12,10 +14,13 @@ import { EditorState } from '../ui/editor/state';
 import { homeScreen } from '../ui/home';
 import { type FlightScreen, flightScreen } from '../ui/hud';
 import { launchScreen } from '../ui/launchScreen';
+import { replayListScreen } from '../ui/replayList';
+import { type ReplayScreen, replayScreen } from '../ui/replayScreen';
 import { resultScreen } from '../ui/result';
 import { settingsScreen } from '../ui/settings';
 import { type ViewCheckScreen, viewCheckScreen } from '../ui/viewCheck';
-import { Router } from './router';
+import { ReplayStore } from './replayStore';
+import { type Screen, Router } from './router';
 import type { FlightSession } from './session';
 import { AppStorage, MAX_DESIGNS, browserStore } from './storage';
 import { installTestHook } from './testHook';
@@ -32,6 +37,13 @@ const start = (): void => {
   const stage = new Stage(document.getElementById('stage') as HTMLCanvasElement);
   const storage = new AppStorage(browserStore());
   const router = new Router(uiRoot);
+  const replays = new ReplayStore();
+  let replay: ReplayScreen | null = null;
+  const show = (screen: Screen): void => {
+    if (screen !== replay) replay = null;
+    if (screen !== check) check = null;
+    router.show(screen);
+  };
   let flight: FlightScreen | null = null;
   let last: FlightSession | null = null;
   let check: ViewCheckScreen | null = null;
@@ -47,28 +59,54 @@ const start = (): void => {
   const shown = new Set<string>();
 
   const ctx: AppContext = {
-    stage, storage, settings: storage.loadSettings(), best: storage.loadBest(),
+    stage, storage, replays, settings: storage.loadSettings(), best: storage.loadBest(),
     design: SAMPLE_GLIDER, designs: storage.loadDesigns(), editor: null, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: new Set(),
-    goHome: () => { flight = null; last = null; router.show(homeScreen(ctx)); flushNotices(); },
-    goLaunch: () => { flight = null; last = null; router.show(launchScreen(ctx)); },
-    goFlight: () => { flight = flightScreen(ctx); last = flight.session; router.show(flight); },
-    goResult: (session) => { flight = null; router.show(resultScreen(ctx, session)); flushNotices(); },
-    goSettings: () => router.show(settingsScreen(ctx)),
+    goHome: () => { flight = null; last = null; show(homeScreen(ctx)); flushNotices(); },
+    goLaunch: () => { flight = null; last = null; show(launchScreen(ctx)); },
+    goFlight: () => { flight = flightScreen(ctx); last = flight.session; show(flight); },
+    goResult: (session) => {
+      flight = null;
+      const info = { id: `replay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, date: new Date().toISOString() };
+      const recorded = session.replay(info);
+      const before = ctx.best;
+      const after = updateBest(before, session.sim.result!, makeTuning(ctx.testOptions.tuning).rules, {
+        designName: session.design.name, method: session.method, date: info.date,
+      });
+      if (after !== before) {
+        ctx.best = after;
+        storage.saveBest(after);
+      }
+      if (recorded) {
+        void replays.save(recorded).then((ok) => {
+          if (ok) return;
+          storage.notify('リプレイを端末に保存できませんでした。直前のフライトは、結果の画面から再生できます。');
+          flushNotices();
+        });
+      }
+      ctx.showResult(session, recorded, after !== before);
+      flushNotices();
+    },
+    showResult: (session, recorded, isNew) => show(resultScreen(ctx, session, recorded, isNew)),
+    goReplays: () => show(replayListScreen(ctx)),
+    goReplay: (recorded, back) => {
+      replay = replayScreen(ctx, recorded, back === 'list' ? { text: '一覧', run: () => ctx.goReplays() } : { text: '結果', run: back });
+      show(replay);
+    },
+    goSettings: () => show(settingsScreen(ctx)),
     goEditor: (design, kind) => {
       flight = null;
       last = null;
-      check = null;
       if (ctx.editor?.design.id !== design.id) {
         const sample = SAMPLES.some((s) => s.id === design.id);
         if (kind === 'empty') fromScratch.add(design.id);
         ctx.editor = new EditorState(sample ? copyDesign(design, newDesignId(), `${design.name}の改造`) : design, !sample && kind === undefined);
       }
-      router.show(editorScreen(ctx, ctx.editor!));
+      show(editorScreen(ctx, ctx.editor!));
     },
     goViewCheck: () => {
       if (!ctx.editor) return;
       check = viewCheckScreen(ctx, ctx.editor.design);
-      router.show(check);
+      show(check);
     },
     saveDesign: (design) => {
       const rest = ctx.designs.filter((d) => d.id !== design.id);
@@ -80,6 +118,7 @@ const start = (): void => {
     },
     removeDesign: (id) => {
       ctx.designs = ctx.designs.filter((d) => d.id !== id);
+      if (ctx.editor?.design.id === id) ctx.editor = null;
       storage.saveDesigns(ctx.designs);
       if (ctx.design.id === id) ctx.design = SAMPLE_GLIDER;
     },
@@ -99,13 +138,21 @@ const start = (): void => {
     setTimeScale: (n) => { ctx.timeScale = n; },
     advance: (seconds) => { try { flight?.advance(seconds); } catch (e) { fail(e); } },
     setOptions: (o) => { ctx.testOptions = o; },
-    pose: () => check?.pose() ?? last?.state ?? null,
+    pose: () => replay?.state().frame ?? check?.pose() ?? last?.state ?? null,
+    gate: () => stage.gate(),
+    replayState: () => {
+      if (!replay) return null;
+      const { frame, view } = replay.state();
+      return { time: frame.time, position: frame.position, q: frame.q, broken: frame.broken, view };
+    },
     readableInstruments: () => {
+      if (replay) return replay.readable();
       if (!check) return flight?.readable() ?? [];
       const values = instrumentValues(check.pose());
       return readableInstruments(ctx.editor!.design, stage.aspect).map((p) => ({ partId: p.id, text: instrumentText(p.kind, values) }));
     },
     camera: () => {
+      if (replay) return replay.view();
       if (check) return check.view();
       const s = last?.state;
       return pilotCamera(

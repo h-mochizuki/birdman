@@ -6,7 +6,7 @@ import {
 import { type BreakEvent, type CraftModel, buildCraft } from '../design/build';
 import type { Design, LaunchMethod } from '../design/types';
 import { type DeepPartial, type Tuning, makeTuning } from '../tuning';
-import { courseDistance } from '../course';
+import { type CourseState, type TurnCrossing, advanceCourse, courseDistance } from '../course';
 import { type AeroResult, computeAero, motionRate, substepsFor } from './aero';
 import { effectiveControls, stepBodyShift, stepControls } from './control';
 import { launchForces } from './launch';
@@ -20,6 +20,7 @@ import { type PosedCraft, type PoseState, poseCraft, updateFlex } from './pose';
 import { type PedalState, initialPedal, stepPedal } from './propulsion';
 import { type StaminaState, initialStamina, stepStamina } from './stamina';
 
+export type { TurnCrossing } from '../course';
 export type { BreakEvent } from '../design/build';
 export type { BodyLoad, BodyLoadPart, PartLoad } from './loads';
 
@@ -60,7 +61,8 @@ export interface SimState {
   /** 発進時に外から押す力と、走行抵抗 */
   externalForce: number; rollingResistance: number;
   loads: BodyLoad[]; partLoads: PartLoad[]; broken: BreakEvent[]; wingFlex: { partId: string; side: 'left' | 'right'; tip: number }[];
-  distance: number; turned: boolean; maxAlphaDeg: number;
+  /** lastCrossing は、折り返しの線を発進地点の側から越えた、最後の記録 */
+  distance: number; turned: boolean; lastCrossing: TurnCrossing | null; maxAlphaDeg: number;
 }
 export interface FlightResult {
   outcome: 'landed' | 'retired'; distance: number; turned: boolean; time: number;
@@ -122,6 +124,7 @@ class FlightSimulation implements Simulation {
   private flex: number[] = [];
   private maxAlpha = 0;
   private distance = 0;
+  private course: CourseState = { turned: false, lastCrossing: null };
 
   constructor(design: Design, method: LaunchMethod, options: SimOptions) {
     this.t = makeTuning(options.tuning);
@@ -141,7 +144,7 @@ class FlightSimulation implements Simulation {
         p: add(start.position, rotate(start.q, this.craft.mass.cg)), q: start.q,
         u: rotateInv(start.q, start.velocity), w: { ...start.omega },
       };
-      this.distance = courseDistance(start.position);
+      this.distance = courseDistance(start.position, false, this.t.rules);
       this.takeoffSpeed = length(start.velocity);
     } else {
       const q = quatFromAxisAngle(vec(1, 0, 0), design.launchPitchDeg * DEG);
@@ -165,7 +168,8 @@ class FlightSimulation implements Simulation {
       externalForce: this.external, rollingResistance: this.rolling,
       loads: BODY_LOAD_PARTS.map((p) => bodyLoad(p, this.body[p], this.t)), partLoads: this.parts.map((p) => ({ ...p })),
       broken: this.broken.map((b) => ({ ...b })), wingFlex: this.model.flexes.map((h, i) => ({ partId: h.partId, side: h.side, tip: this.flex[i] ?? 0 })),
-      distance: this.distance, turned: false, maxAlphaDeg: this.maxAlpha / DEG,
+      distance: this.distance, turned: this.course.turned,
+      lastCrossing: this.course.lastCrossing && { ...this.course.lastCrossing }, maxAlphaDeg: this.maxAlpha / DEG,
     };
   }
 
@@ -311,12 +315,13 @@ class FlightSimulation implements Simulation {
       this.takeoffSpeed = this.speed;
       this.external = 0;
       this.rolling = 0;
-      this.distance = courseDistance(base);
+      this.distance = courseDistance(base, false, this.t.rules);
     }
   }
 
   private stepFlight(dt: number): void {
     const { t } = this;
+    const from = this.basePosition();
     const { mass, cg, inertia } = this.craft.mass;
     const extra = addedMass(this.craft.sections, cg, t.env.rho);
     const linear = vec(mass + extra.linear.x, mass + extra.linear.y, mass + extra.linear.z);
@@ -360,7 +365,9 @@ class FlightSimulation implements Simulation {
       this.updateLoads(last, scale(add(last.force, prop.force), 1 / mass), dt);
       this.maxAlpha = Math.max(this.maxAlpha, last.wingAlpha);
     }
-    this.distance = courseDistance(this.basePosition());
+    const to = this.basePosition();
+    this.course = advanceCourse(this.course, from, to, this.time, t.rules);
+    this.distance = courseDistance(to, this.course.turned, t.rules);
   }
 
   private updateLoads(aero: AeroResult, felt: Vec3, dt: number): void {
@@ -406,7 +413,7 @@ class FlightSimulation implements Simulation {
   private finish(how: Pick<FlightResult, 'outcome' | 'cause' | 'impact'>): void {
     this.phase = 'ended';
     this.result = {
-      ...how, distance: this.distance, turned: false, time: this.time,
+      ...how, distance: this.distance, turned: this.course.turned, time: this.time,
       position: this.basePosition(), takeoffSpeed: this.takeoffSpeed, broken: this.broken.map((b) => ({ ...b })),
     };
   }

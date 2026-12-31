@@ -1,6 +1,6 @@
 // 機体の見た目。Design から形を作り、1 コマの状態を受けて動かす。性能の計算には何も返さない。
 import * as THREE from 'three';
-import { DEG, type Vec3, add, addScaled, dot, length, lerpVec, quatFromAxisAngle, rotate, smoothstep, sub, vec } from '../core/math';
+import { DEG, type Vec3, add, addScaled, cross, dot, length, lerpVec, quatFromAxisAngle, rotate, smoothstep, sub, vec } from '../core/math';
 import { type BreakUnit, type CraftModel, type WingHalf, buildCraft, chordAt, frameRoot, frameUnits, rootSegment, wingHalves } from '../core/design/build';
 import { instrumentValues, readableInstruments } from '../core/instruments';
 import { applyDamage } from '../core/physics/loads';
@@ -50,14 +50,18 @@ const wingPiece = (w: WingPart, h: WingHalf, e0: number, e1: number, x0: number,
     }
   }
   const n = loop.length;
+  // 左の翼と垂直尾翼では、向きの組が鏡写しになる。面の表が外を向くように、頂点の順を入れ替える
+  const mirrored = dot(cross(h.span, h.aft), h.normal) > 0;
+  const face = (a: number, b: number, c: number): void => { if (mirrored) index.push(a, c, b); else index.push(a, b, c); };
   for (let row = 0; row < steps; row++) {
     for (let i = 0; i < n; i++) {
       const [a, b] = [row * n + i, row * n + ((i + 1) % n)];
-      index.push(a, b, n + a, b, n + b, n + a);
+      face(a, b, n + a);
+      face(b, n + b, n + a);
     }
   }
   const end = steps * n;
-  for (let i = 1; i < n - 1; i++) index.push(0, i, i + 1, end, end + i + 1, end + i);
+  for (let i = 1; i < n - 1; i++) { face(0, i, i + 1); face(end, end + i + 1, end + i); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('eta', new THREE.Float32BufferAttribute(spans, 1));
@@ -88,6 +92,9 @@ interface Falling { group: THREE.Group; from: THREE.Vector3; velocity: Vec3; sta
 interface FlexPiece { partId: string; side: string; normal: Vec3; mesh: THREE.Mesh; base: Float32Array; tip: number }
 interface Brace { partId: string; side: string; normal: Vec3; mesh: THREE.Mesh; from: Vec3; to: Vec3; eta: number }
 interface Hinge { controlId: string; group: THREE.Group; axis: THREE.Vector3 }
+
+/** 壊れてからこの時間（秒）までに描いた場合だけ、落ちる部品を出す */
+const SHOW_FALL = 0.5;
 
 export class CraftMesh {
   readonly group = new THREE.Group();
@@ -329,14 +336,20 @@ export class CraftMesh {
   }
 
   private updateDamage(frame: CraftFrame): void {
-    if (frame.broken.length !== this.shown.length) {
-      const from = this.shown.length;
+    const key = (b: CraftFrame['broken'][number]): string => `${b.partId}/${b.unit}`;
+    if (frame.broken.length !== this.shown.length || frame.broken.some((b, i) => key(b) !== key(this.shown[i]!))) {
+      // 別のフライトを出したときと、リプレイで時刻を戻したときは、元の形に戻してからやり直す
+      const same = frame.broken.length >= this.shown.length && this.shown.every((b, i) => key(b) === key(frame.broken[i]!));
+      if (!same) {
+        this.clearDebris();
+        this.group.traverse((o) => { if (o.userData.tag) o.userData.hidden = false; });
+      }
+      const from = same ? this.shown.length : 0;
       this.shown = frame.broken;
       const damaged = applyDamage(this.model, frame.broken);
       this.lost = damaged.lost;
-      const broken = new Set(frame.broken.map((b) => `${b.partId}/${b.unit}`));
+      const broken = new Set(frame.broken.map(key));
       const start = frame.broken[Math.min(from, frame.broken.length - 1)]?.time ?? 0;
-      if (frame.broken.length === 0) this.clearDebris();
       this.group.updateMatrixWorld(true);
       const falls: THREE.Mesh[] = [];
       this.group.traverse((o) => {
@@ -350,7 +363,8 @@ export class CraftMesh {
         o.userData.hidden = hidden;
         o.layers.set(hidden ? 1 : 0); // visible は、プロペラの円盤が別に使う
       });
-      for (const m of falls) this.drop(m, rotate(frame.q, frame.airVelocity), start);
+      // 壊れた後の時刻へ飛んだときは、落ちる様子を描かない
+      if (frame.time - start < SHOW_FALL) for (const m of falls) this.drop(m, rotate(frame.q, frame.airVelocity), start);
     }
     for (const f of this.falling) {
       const t = Math.max(0, frame.time - f.start);

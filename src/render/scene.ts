@@ -1,5 +1,6 @@
 // 3D の画面全体。景色と機体を描き、描画の品質を調整する。
 import * as THREE from 'three';
+import type { CourseRules } from '../core/course';
 import type { Design } from '../core/design/types';
 import type { CraftFrame, ViewCamera } from '../core/view';
 import { applyOrbit, applyView, makeCamera } from './camera';
@@ -47,6 +48,15 @@ export class Stage {
     if (w === this.size.w && h === this.size.h) return;
     this.size = { w, h };
     this.applyRatio();
+  }
+
+  /** 折り返しの位置と範囲を、表示中のフライトに合わせる */
+  setCourse(rules: CourseRules): void { this.environment.setCourse(rules); }
+  gate(): ReturnType<Environment['gate']> { return this.environment.gate(); }
+  /** 最後に描いたときのカメラ */
+  view(): ViewCamera {
+    const { position: p, quaternion: q, fov, aspect } = this.camera;
+    return { position: { x: p.x, y: p.y, z: p.z }, q: { x: q.x, y: q.y, z: q.z, w: q.w }, fovDeg: fov, aspect };
   }
 
   show(design: Design): void {

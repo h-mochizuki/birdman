@@ -13,7 +13,9 @@ const VALUES = {
   env: { rho: 1.2, g: 9.8, maxWind: 3 },
   sim: { dt: 1 / 120, substepTarget: 0.5, maxSubsteps: 64 },
   rules: {
+    /** 折り返しまでの距離と、目印から左右のどこまでを通過とみなすか m */
     turnDistance: 500,
+    turnHalfWidth: 50,
     /** リタイアしたフライトの距離を自己記録に含めるか */
     recordRetired: false,
     maxFlightTime: 900,

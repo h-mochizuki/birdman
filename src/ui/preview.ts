@@ -16,6 +16,7 @@ export class Preview {
   constructor(private readonly stage: Stage, design: Design, method: LaunchMethod) {
     this.frameData = this.standing(design, method);
     stage.show(design);
+    stage.setCourse(TUNING.rules);
   }
   set(design: Design, method: LaunchMethod): void {
     this.frameData = this.standing(design, method);

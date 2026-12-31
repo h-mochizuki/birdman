@@ -24,8 +24,10 @@ const fly = (d: Design, method: LaunchMethod, active: boolean, limit = 900): num
   }
   const r = sim.result!;
   expect(isFiniteVec(r.position)).toBe(true);
-  // 発進台の上でリタイアしたら 0 m
-  expect(r.distance).toBeCloseTo(sim.state.externalForce === 0 && r.takeoffSpeed > 0 ? Math.hypot(r.position.x, r.position.z) : 0, 6);
+  // 発進台の上でリタイアしたら 0 m。飛んだ後は、コースの方向に進んだ分
+  const s = -r.position.z;
+  const flown = r.turned ? 500 + Math.min(500, Math.max(0, 500 - s)) : Math.min(500, Math.max(0, s));
+  expect(r.distance).toBeCloseTo(sim.state.externalForce === 0 && r.takeoffSpeed > 0 ? flown : 0, 6);
   return Math.max(v, speedOf(sim.state));
 };
 

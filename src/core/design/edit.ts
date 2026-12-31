@@ -1,6 +1,6 @@
 // 機体の編集（docs/design.md 16.4）。どの関数も元の Design を変えず、新しい Design を返す。
 import { type Vec3, add, addScaled, dot, lerpVec, sub, vec } from '../math';
-import { eyePosition, segmentShape, shoulderPosition } from '../physics/pilot';
+import { armMount, eyePosition, segmentShape } from '../physics/pilot';
 import { TUNING } from '../tuning';
 import { type WingHalf, buildCraft, chordAt, designSummary, wingHalves } from './build';
 import { LIMITS } from './catalog';
@@ -97,17 +97,16 @@ export interface AttachPoint { id: string; name: string; attach: Attach; positio
 /** 取付点。except のパーツと、それに付いたパーツの上の点は、循環するため除く */
 export function attachPoints(design: Design, except: string | null = null): AttachPoint[] {
   const { posture } = design.pilot;
-  const shape = (s: Segment, out: boolean): Vec3 => segmentShape(posture, s, out, TUNING).center;
-  const shoulder = shoulderPosition(posture, false);
-  const leg = shape('legR', false);
+  const shape = (s: Segment): Vec3 => segmentShape(posture, s, false, TUNING).center;
+  const leg = shape('legR');
   const seg = (segment: Segment): Attach => ({ kind: 'segment', segment });
   // 足先は、脚の付け根から中心までの 2 倍の位置
   const foot = vec(0, 2 * leg.y, 2 * leg.z);
   const points: AttachPoint[] = [
     { id: 'harness', name: '機体の中心（操縦者の上）', attach: HARNESS, position: vec(0, DEFAULTS[posture].wingY, DEFAULTS[posture].wingZ) },
-    { id: 'torso', name: '胴', attach: seg('torso'), position: shape('torso', false) },
-    { id: 'armR', name: '右腕', attach: seg('armR'), position: vec(shoulder.x + 0.15, shoulder.y, shoulder.z + 0.23), side: 'right' },
-    { id: 'armL', name: '左腕', attach: seg('armL'), position: vec(-shoulder.x - 0.15, shoulder.y, shoulder.z + 0.23), side: 'left' },
+    { id: 'torso', name: '胴', attach: seg('torso'), position: shape('torso') },
+    { id: 'armR', name: '右腕', attach: seg('armR'), position: armMount(posture, false), side: 'right' },
+    { id: 'armL', name: '左腕', attach: seg('armL'), position: armMount(posture, true), side: 'left' },
     { id: 'legR', name: '右脚の足先', attach: seg('legR'), position: foot },
     { id: 'legL', name: '左脚の足先', attach: seg('legL'), position: foot },
   ];
@@ -165,8 +164,8 @@ export function changePosture(design: Design, posture: Posture): Design {
   for (const p of design.parts) {
     if (p.attach.kind !== 'segment') continue;
     const s = p.attach.segment;
-    const arm = s === 'armL' || s === 'armR';
-    const delta = sub(segmentShape(posture, s, arm, TUNING).center, segmentShape(before, s, arm, TUNING).center);
+    const at = (shape: Posture): Vec3 => (s === 'armL' || s === 'armR' ? armMount(shape, s === 'armL') : segmentShape(shape, s, false, TUNING).center);
+    const delta = sub(at(posture), at(before));
     const now = partOf(d, p.id)!;
     const patch: Record<string, unknown> = { position: clampVec(roundVec(add(now.position, delta))) };
     if ('end' in now) patch.end = clampVec(roundVec(add(now.end, delta)));

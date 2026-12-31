@@ -4,6 +4,7 @@ import { SAMPLES } from '../core/design/samples';
 import type { Design } from '../core/design/types';
 import type { Screen } from '../app/router';
 import { type AppContext, methodName, newDesignId } from './context';
+import { askDialog } from './dialog';
 import { button, el, meters } from './dom';
 import { Preview } from './preview';
 
@@ -31,18 +32,29 @@ export const homeScreen = (ctx: AppContext): Screen => {
     ctx.design = d;
     preview.set(d, 'push');
     for (const c of cards) c.card.setAttribute('aria-pressed', String(c.d.id === d.id));
-    edit.textContent = SAMPLES.some((s) => s.id === d.id) ? '写して改造' : '設計を直す';
+    const sample = SAMPLES.some((s) => s.id === d.id);
+    edit.textContent = sample ? '写して改造' : '設計を直す';
+    if (sample) remove.remove(); else edit.after(remove);
   };
   const edit = button('設計を直す', 'to-editor', () => ctx.goEditor(ctx.design));
+  const remove = button('削除', 'delete-design', () => {
+    const d = ctx.design;
+    askDialog(element, `「${d.name}」を削除しますか`, ['元には戻せません。自己記録とリプレイは残ります。'], [
+      { text: '残す', testid: 'keep-design' },
+      { text: '削除する', testid: 'confirm-delete-design', kind: 'danger', run: () => { ctx.removeDesign(d.id); ctx.goHome(); } },
+    ]);
+  }, 'danger');
   const best = ctx.best;
   const element = el('main', { class: 'screen with-panel' },
     el('header', { class: 'title' }, el('h1', {}, 'birdman'), el('p', {}, '琵琶湖で、どこまで飛べるか。'),
       button('設定', 'to-settings', () => ctx.goSettings(), 'corner')),
     el('section', { class: 'panel' },
       el('div', { class: 'best' },
-        el('span', {}, '自己記録'),
-        el('b', { testid: 'best' }, best ? meters(best.distance) : 'まだなし'),
-        best && el('small', {}, `${best.designName}・${methodName(best.method)}`)),
+        el('div', { class: 'best-text' },
+          el('span', {}, '自己記録'),
+          el('b', { testid: 'best' }, best ? meters(best.distance) : 'まだなし'),
+          best && el('small', {}, `${best.designName}・${methodName(best.method)}`)),
+        button('リプレイ', 'to-replays', () => ctx.goReplays())),
       el('div', { class: 'list', role: 'group', 'aria-label': '機体' }, ...cards.map((c) => c.card)),
       el('div', { class: 'actions sub' }, edit, button('一から作る', 'new-design', () => ctx.goEditor(emptyDesign(newDesignId()), 'empty'))),
       el('div', { class: 'actions' },

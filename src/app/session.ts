@@ -2,6 +2,8 @@
 import { lerp, lerpVec, slerp } from '../core/math';
 import type { Design, LaunchMethod } from '../core/design/types';
 import { type SimOptions, type SimState, type Simulation, createSimulation } from '../core/physics/sim';
+import { type Replay, ReplayRecorder } from '../core/replay';
+import { makeTuning } from '../core/tuning';
 import type { CraftFrame } from '../core/view';
 import type { FlightInput } from './input';
 import { FixedRunner, MAX_FRAME, STEP } from './loop';
@@ -11,6 +13,7 @@ interface Snapshot { state: SimState; pedalAngle: number; propAngle: number }
 export class FlightSession {
   readonly sim: Simulation;
   private readonly runner: FixedRunner;
+  private readonly recorder: ReplayRecorder;
   private before: Snapshot;
   private now: Snapshot;
 
@@ -20,9 +23,11 @@ export class FlightSession {
     this.sim = createSimulation(design, method, options);
     this.now = { state: this.sim.state, pedalAngle: 0, propAngle: 0 };
     this.before = this.now;
+    this.recorder = new ReplayRecorder(design, method, makeTuning(options.tuning).rules, this.now.state);
     this.runner = new FixedRunner(this.sim, () => {
       const { state } = this.sim;
       const turn = (rpm: number): number => ((rpm * 2 * Math.PI) / 60) * STEP;
+      this.recorder.step(state);
       this.before = this.now;
       this.now = {
         state, pedalAngle: this.now.pedalAngle + turn(state.pedalRpm), propAngle: this.now.propAngle + turn(state.propRpm),
@@ -30,6 +35,12 @@ export class FlightSession {
     });
   }
   get state(): SimState { return this.now.state; }
+  private recorded: Replay | null = null;
+  /** 終わったフライトの記録。最初に求めたときの id と日時を使い続ける */
+  replay(info: { id: string; date: string }): Replay | null {
+    if (this.sim.result) this.recorded ??= this.recorder.finish(this.sim.result, info);
+    return this.recorded;
+  }
 
   /** 実時間 elapsed 秒の分を進める。wall は現在時刻（ミリ秒）、scale は時間の倍率 */
   advanceReal(elapsed: number, wall: number, scale: number): void {
