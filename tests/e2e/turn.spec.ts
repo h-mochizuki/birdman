@@ -1,7 +1,7 @@
 // 段階 7: 折り返しの表示と、500 m を超える記録。
 import type { Page } from '@playwright/test';
 import { turnPilot } from '../unit/autopilot';
-import { advance, expect, id, land, launch, numberIn, open, state, test } from './helpers';
+import { advance, angles, expect, id, land, launch, numberIn, open, state, test } from './helpers';
 
 const gate = (page: Page) => page.evaluate(() => window.__birdman!.turnGate());
 const begin = async (page: Page, craft: string) => { await id(page, `craft-sample-${craft}`).click(); await id(page, 'to-launch').click(); await launch(page, 'push'); };
@@ -92,4 +92,60 @@ test('AC-7-06 範囲の外で越えると、範囲外の知らせが出て、距
   await expect(id(page, 'hud-distance')).toHaveText('100.0 m');
   await land(page);
   await expect(id(page, 'result-turn')).toContainText('範囲外');
+});
+
+// 不具合 B-12
+test('折り返しを通過する前は、戻る向きの案内と矢印を出さない', async ({ page }) => {
+  await open(page);
+  for (const craft of ['glider', 'prop']) {
+    await begin(page, craft);
+    await advance(page, 8);
+    expect((await state(page)).turned).toBe(false);
+    await expect(id(page, 'hud-home')).toBeHidden();
+    await id(page, 'abort').click();
+  }
+});
+
+test('折り返した後の案内は、発進地点の向きと合い、AC-4-15 の計器の値を出さない', async ({ page }) => {
+  await open(page);
+  const guide = id(page, 'hud-home');
+  const names = ['前', '右前', '右', '右後ろ', '後ろ', '左後ろ', '左', '左前'];
+  test.setTimeout(240_000);
+  for (const side of [1, -1] as const) {
+    // 近くの折り返しを通り、左右それぞれの旋回で発進地点へ戻る
+    await page.evaluate(() => window.__birdman!.setOptions({ wind: { x: 0, y: 0, z: 0 }, tuning: { rules: { turnDistance: 120 } } }));
+    await begin(page, 'prop');
+    const pilot = turnPilot(side);
+    await page.mouse.move(640, 400);
+    await page.mouse.down();
+    const seen = new Set<string>();
+    for (let i = 0; i < 400 && seen.size < 4; i++) {
+      const c = pilot(await state(page));
+      await page.mouse.move(640 + c.turn * 90 + 13 * Number(i === 0), 400 - c.pitch * 90);
+      if (i % 3 === 0) await page.keyboard.press('Space');
+      await advance(page, 0.2222);
+      if ((await page.evaluate(() => window.__birdman!.screen())) !== 'flight') break;
+      if (!(await state(page)).turned) continue;
+      const s = await state(page);
+      const { heading } = await angles(page);
+      // 発進地点（原点）の方位と機首の方位の差。機首から右回りの角度
+      const home = (Math.atan2(-s.position.x, s.position.z) * 180) / Math.PI;
+      const right = (((home - heading) % 360) + 360) % 360;
+      const text = (await guide.innerText()).replace(/\s+/g, '');
+      const name = text.split('発進地点は')[1]!;
+      const gap = Math.abs(((names.indexOf(name) * 45 - right + 540) % 360) - 180);
+      expect(gap, `${name} と、実際の ${right.toFixed(1)} 度`).toBeLessThanOrEqual(22.6);
+      seen.add(name);
+      const arrow = await guide.locator('i').evaluate((e) => { const m = new DOMMatrix(getComputedStyle(e).transform); return ((Math.atan2(m.b, m.a) * 180) / Math.PI + 360) % 360; });
+      expect(Math.abs(((arrow - names.indexOf(name) * 45 + 540) % 360) - 180)).toBeLessThan(1);
+      // 向き以外の値は出さない
+      expect(text).not.toMatch(/\d|高度|速度|姿勢|度/);
+    }
+    await page.mouse.up();
+    // 右へ回れば、発進地点は後ろから右を通って右前へ移る（自動操縦は発進地点ではなくコースに沿って戻るため、真正面とは限らない）
+    expect([...seen], `旋回 ${side}`).toEqual(expect.arrayContaining(side === 1 ? ['後ろ', '右後ろ', '右', '右前'] : ['後ろ', '左後ろ', '左', '左前']));
+    expect(seen.has(side === 1 ? '左' : '右')).toBe(false);
+    await land(page);
+    await id(page, 'to-home').click();
+  }
 });

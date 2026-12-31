@@ -234,6 +234,18 @@ describe('体重移動', () => {
       expect(effect[2]!).toBeLessThan(effect[1]!);
     }
   });
+  // 不具合 B-11
+  test.each([['turn', 'rudder'], ['pitch', 'elevator']] as const)('AC-2-09 %s: 最大の角度が 0 度の舵は効く舵に数えず、体重移動で向きが変わる', (axis, id) => {
+    const d = edit(SAMPLE_GLIDER, (_, p) => { p<ControlPart>(id).maxDeg = 0; });
+    const s = airborne(d, 8, { [axis]: 1 });
+    expect(degOf(s, id)).toBe(0);
+    expect(Math.abs(axis === 'turn' ? s.bodyShift.x : s.bodyShift.z)).toBeGreaterThan(0.05);
+    const idle = airborne(d, 8, {});
+    if (axis === 'turn') expect(heading(s) - heading(idle)).toBeGreaterThan(1);
+    // 上下は、波打つ飛行で後から戻るため、途中の最大で見る
+    else expect(Math.max(...[1, 2, 3].map((t) => pitchOf(airborne(d, t, { pitch: 1 })) - pitchOf(airborne(d, t, {}))))).toBeGreaterThan(1);
+    expect(airborne(SAMPLE_GLIDER, 8, { [axis]: 1 }).bodyShift).toEqual({ x: 0, z: 0 });
+  });
   test('AC-2-11 体が固定され、効く舵もなければ、操作しても飛行結果が変わらない', () => {
     for (const base of [cut(SAMPLE_GLIDER), cut(SAMPLE_PROP), SAMPLE_BODY]) {
       const d = edit(base, (c) => { c.pilot.mobility = 0; });

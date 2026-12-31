@@ -3,7 +3,7 @@ import { SAMPLE_ARM, SAMPLE_BODY, SAMPLE_GLIDER, SAMPLE_PROP } from '../../src/c
 import { wingArea } from '../../src/core/design/build';
 import type { Design, InstrumentPart, Part, WingPart } from '../../src/core/design/types';
 import {
-  Touch, advance, enter, expect, id, land, launch, numberIn, open, press, savedDesigns, state, test, withDesigns,
+  Touch, advance, angles, enter, expect, id, land, launch, numberIn, open, press, savedDesigns, state, test, withDesigns,
 } from './helpers';
 import type { Page } from '@playwright/test';
 
@@ -428,4 +428,58 @@ test('保存していない変更は、確認してから捨てる。同じ欄�
   await edit(page, 'mine');
   await id(page, 'part-wing').click();
   await expect(id(page, 'field-span')).toHaveValue('18');
+});
+
+test('つなぎ方の言葉が、飛ばしたときの舵の動きと、機首の動きに合う', async ({ page }) => {
+  test.setTimeout(150_000);
+  await withDesigns(page, [mine(SAMPLE_GLIDER)]);
+  await open(page);
+  await edit(page, 'mine');
+  for (const [control, key, press, gain] of [
+    ['elevator', 'pitchGain', 'ArrowUp', -1], ['elevator', 'pitchGain', 'ArrowUp', 0.5], ['elevator', 'pitchGain', 'ArrowUp', 0],
+    ['rudder', 'turnGain', 'ArrowRight', -0.5], ['rudder', 'turnGain', 'ArrowRight', 1],
+  ] as const) {
+    await id(page, 'tab-wiring').click();
+    await enter(page, `field-${key}-${control}`, gain);
+    const words = (await id(page, `gain-${key}-${control}`).textContent())!;
+    await id(page, 'fly').click();
+    await launch(page, 'push');
+    await advance(page, 1.2);
+    const before = await angles(page);
+    await page.keyboard.down(press);
+    await advance(page, 1.5);
+    const after = await angles(page);
+    await page.keyboard.up(press);
+    // 滑空機では、舵角の正が、水平尾翼で後ろの縁が下へ、垂直尾翼で左へ動く向き（AC-4-11 と同じ決まり）
+    const deg = after.deg[control]!;
+    if (gain === 0) { expect(words).toContain('動かない'); expect(deg).toBe(0); } else {
+      const side = control === 'elevator' ? (deg < 0 ? '上へ' : '下へ') : deg < 0 ? '右へ' : '左へ';
+      expect(words).toContain(`後ろの縁が${side} ${Math.abs(deg)} 度`);
+      const change = control === 'elevator' ? after.pitch - before.pitch : after.heading - before.heading;
+      expect(Math.abs(change)).toBeGreaterThan(1);
+      expect(words).toContain(control === 'elevator' ? (change > 0 ? '機首が上がる' : '機首が下がる') : change > 0 ? '右へ曲がる' : '左へ曲がる');
+      expect(words.includes('操作と逆')).toBe(change < 0);
+    }
+    await id(page, 'abort').click();
+    await edit(page, 'mine');
+  }
+});
+
+test('重心の言葉が、飛ばした結果に合う。主翼をずらすと、言葉と飛距離が変わる', async ({ page }) => {
+  await withDesigns(page, [mine(SAMPLE_GLIDER)]);
+  await open(page);
+  await edit(page, 'mine');
+  const out: Record<string, number> = {};
+  for (const z of [-0.96, -0.36, 0.04, 0.44, 1.24]) {
+    await id(page, 'tab-parts').click();
+    await id(page, 'part-wing').click();
+    await enter(page, 'field-z', z);
+    const note = (await id(page, 'summary-cg-note').textContent())!;
+    await id(page, 'fly').click();
+    await launch(page, 'push');
+    out[note] = await land(page);
+    await id(page, 'to-editor').click();
+  }
+  expect(Object.keys(out)).toEqual(['後ろすぎ', 'やや後ろ', 'ちょうどよい', 'やや前', '前すぎ']);
+  for (const [note, distance] of Object.entries(out)) if (note !== 'ちょうどよい') expect(distance, note).toBeLessThan(out['ちょうどよい']! / 3);
 });

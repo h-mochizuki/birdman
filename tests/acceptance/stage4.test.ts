@@ -1,5 +1,6 @@
 // 段階 4（機体エディタ）の受け入れテスト。画面で確かめる分は tests/e2e/editor.spec.ts。
-import { describe, expect, test } from 'vitest';
+import * as THREE from 'three';
+import { describe, expect, test, vi } from 'vitest';
 import { buildCraft, designSummary } from '../../src/core/design/build';
 import { MATERIALS } from '../../src/core/design/catalog';
 import { addPart, partOf } from '../../src/core/design/edit';
@@ -9,13 +10,14 @@ import type {
   WingPart, WirePart,
 } from '../../src/core/design/types';
 import { validateDesign } from '../../src/core/design/validate';
-import { instrumentValues, readableInstruments, yawStringDirection } from '../../src/core/instruments';
-import { DEG, IDENTITY, type Vec3, dot, length, lerpVec, rotate, rotateInv, sub, vec } from '../../src/core/math';
+import { instrumentLegibility, instrumentValues, readableInstruments, yawStringDirection } from '../../src/core/instruments';
+import { DEG, IDENTITY, type Vec3, add, dot, length, lerpVec, rotate, rotateInv, sub, vec } from '../../src/core/math';
 import { type Flow, computeAero } from '../../src/core/physics/aero';
 import { FLIGHT_POSE, type PoseState, poseCraft } from '../../src/core/physics/pose';
 import { type SimOptions, createSimulation, levelStart } from '../../src/core/physics/sim';
 import { TUNING } from '../../src/core/tuning';
 import { pilotCamera, projectPoint } from '../../src/core/view';
+import { CraftMesh } from '../../src/render/craftMesh';
 import { edit, flight, run, speedOf } from '../unit/helpers';
 import { randomDesign } from '../unit/randomDesigns';
 
@@ -331,6 +333,53 @@ test('AC-4-18 標準の位置に加えた計器のうち、フレームの陰に
       if (p.kind === 'yawString') expect(points.every(hidden), `${base.name} の${p.name}`).toBe(false);
     }
   }
+});
+
+test('AC-4-18 パーツの陰の判定が、画面に描く形へ目から線を引いた結果と合う（3 つの姿勢、いろいろな位置）', () => {
+  // 盤の文字は調べないため、描く先は空にする
+  const context = new Proxy({}, { get: () => () => ({}), set: () => true });
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => context }) });
+  let seed = 1;
+  const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const count = { hidden: 0, seen: 0 };
+  try {
+    for (let i = 0; i < 160; i++) {
+      const bare = edit(i % 2 === 0 ? SAMPLE_GLIDER : SAMPLE_PROP, (c) => {
+        c.pilot.posture = (['prone', 'sit', 'legsDown'] as const)[i % 3]!;
+        c.parts = c.parts.filter((p) => p.type !== 'instrument');
+        // 視線を横切る棒を足し、隠れる場合を増やす
+        c.parts.push({ id: 'post', name: '棒', type: 'frame', attach: HARNESS, position: vec(-0.6 + 1.2 * random(), -1, -1.5), end: vec(-0.6 + 1.2 * random(), 2, -1.5), rotationDeg: vec(), diameter: 0.05 + 0.1 * random(), material: 'carbon' });
+      });
+      const eye = pilotCamera({ position: vec(), q: IDENTITY, postureBlend: 1, bodyShift: { x: 0, z: 0 } }, bare.pilot.posture, 667 / 375).position;
+      const d = withParts(bare, ...(['altimeter', 'airspeed', 'attitude', 'yawString'] as const).map((kind) =>
+        dial(kind, add(eye, vec((random() - 0.5) * 1.2, random() - 0.6, -0.5 - random() * 1.5)))));
+      const mesh = new CraftMesh(d);
+      mesh.group.updateMatrixWorld(true);
+      const from = new THREE.Vector3(eye.x, eye.y, eye.z);
+      for (const { part, state } of instrumentLegibility(d, 667 / 375)) {
+        if (state === 'outOfView') continue;
+        const points = Array.from({ length: 40 }, (_, k) => {
+          if (part.kind === 'yawString') return add(part.position, vec(0, 0, (0.2 * k) / 39));
+          const [r, a] = [0.07 * Math.sqrt((k + 0.5) / 40), k * 2.4];
+          return add(part.position, vec(r * Math.cos(a), r * Math.sin(a), 0.0205));
+        });
+        const share = points.filter((p) => {
+          const to = new THREE.Vector3(p.x, p.y, p.z).sub(from);
+          return new THREE.Raycaster(from, to.clone().normalize(), 0, to.length() - 0.012).intersectObject(mesh.group, true).some((h) => {
+            const owner = h.object.userData.tag?.partId as string | undefined; // 操縦者の体には付かない
+            // 回る羽根は透けるため、プロペラは数えない
+            return owner !== undefined && owner !== part.id && owner !== 'prop';
+          });
+        }).length / points.length;
+        const at = `${i} ${d.name} ${d.pilot.posture} ${part.kind} 隠れる割合 ${share}`;
+        // 半分の前後 1 割は、点の選び方の差とみなす
+        if (share > 0.6) { count.hidden++; expect(state, at).toBe('hidden'); }
+        if (share < 0.4) { count.seen++; expect(state, at).not.toBe('hidden'); }
+      }
+    }
+  } finally { vi.unstubAllGlobals(); }
+  expect(count.hidden).toBeGreaterThan(20);
+  expect(count.seen).toBeGreaterThan(200);
 });
 
 describe('AC-4-19 翼同士の影響', () => {

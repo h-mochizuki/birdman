@@ -1,6 +1,7 @@
 // スマホ相当の画面とタッチ操作。
 import { Touch, advance, angles, expect, id, land, open, press, state, takeOff, test } from './helpers';
 import type { Page } from '@playwright/test';
+import { SAMPLE_PROP } from '../../src/core/design/samples';
 
 test.use({ hasTouch: true, isMobile: true, deviceScaleFactor: 2, viewport: { width: 375, height: 667 } });
 
@@ -130,3 +131,34 @@ test('AC-1-14 飛行中に画面を回転しても、続けて遊べる', async 
   await touch.end();
   await land(page);
 });
+
+for (const [name, size] of [['縦', { width: 375, height: 667 }], ['横', { width: 667, height: 375 }]] as const) {
+  test(`${name}: 飛び始めの説明が、読める計器、距離、体力、中断に重ならず、画面に収まる`, async ({ page }) => {
+    await page.setViewportSize(size);
+    for (const craft of ['glider', 'prop', 'arm', 'body']) {
+      await open(page); // 同じ文の説明は、開いている間に 1 回だけ出る
+      await takeOff(page, craft, 'push');
+      await advance(page, 0.5);
+      const help = page.locator('.help');
+      await expect(help).toBeVisible();
+      await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
+      const box = (await help.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(size.height);
+      for (const other of [page.locator('.hud.left'), page.locator('.hud.right'), id(page, 'abort')]) {
+        const o = (await other.boundingBox())!;
+        const apart = o.x + o.width <= box.x || box.x + box.width <= o.x || o.y + o.height <= box.y || box.y + box.height <= o.y;
+        expect(apart, `${craft} ${JSON.stringify([box, o])}`).toBe(true);
+      }
+      const readable = await page.evaluate(() => window.__birdman!.readableInstruments().map((r) => r.partId));
+      expect(readable).toHaveLength(craft === 'prop' ? 2 : 0);
+      for (const p of SAMPLE_PROP.parts.filter((x) => readable.includes(x.id))) {
+        const at = await page.evaluate((v) => window.__birdman!.project(v), p.position);
+        const [x, y] = [((at.x + 1) / 2) * size.width, ((1 - at.y) / 2) * size.height];
+        expect(x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height, `${p.name}`).toBe(false);
+      }
+    }
+  });
+}
