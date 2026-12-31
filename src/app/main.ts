@@ -40,7 +40,7 @@ const start = (): void => {
 
   const ctx: AppContext = {
     stage, storage, settings: storage.loadSettings(), best: storage.loadBest(),
-    design: SAMPLE_GLIDER, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: false,
+    design: SAMPLE_GLIDER, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: new Set(),
     goHome: () => { flight = null; last = null; router.show(homeScreen(ctx)); flushNotices(); },
     goLaunch: () => { flight = null; last = null; router.show(launchScreen(ctx)); },
     goFlight: () => { flight = flightScreen(ctx); last = flight.session; router.show(flight); },

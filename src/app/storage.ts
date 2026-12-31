@@ -14,7 +14,10 @@ export class AppStorage {
   readonly notices: string[] = [];
   constructor(private readonly store: Store | null) {}
 
-  private read<T>(key: string, parse: (v: Obj) => T | undefined): T | undefined {
+  private notify(text: string): void {
+    if (!this.notices.includes(text)) this.notices.push(text);
+  }
+  private read<T>(key: string, initial: unknown, parse: (v: Obj) => T | undefined): T | undefined {
     let raw: string | null = null;
     try { raw = this.store?.getItem(key) ?? null; } catch { return undefined; }
     if (raw === null) return undefined;
@@ -23,8 +26,12 @@ export class AppStorage {
       const parsed = typeof v === 'object' && v !== null && (v as Obj).schema === 1 ? parse(v as Obj) : undefined;
       if (parsed !== undefined) return parsed;
     } catch { /* 下で退避する */ }
-    this.notices.push('保存データの一部を読めなかったため、初期値で始めます。');
-    try { this.store?.setItem(`${key}.broken`, raw); } catch { /* 退避できなくても続ける */ }
+    this.notify('保存データの一部を読めなかったため、初期値で始めます。');
+    try {
+      this.store?.setItem(`${key}.broken`, raw);
+      // 退避できたら初期値に置き換える。残すと、開くたびに同じ知らせが出る
+      this.store?.setItem(key, JSON.stringify(initial));
+    } catch { /* 退避できなくても続ける */ }
     return undefined;
   }
   private write(key: string, value: unknown): void {
@@ -32,13 +39,12 @@ export class AppStorage {
       if (!this.store) throw new Error('保存先がありません');
       this.store.setItem(key, JSON.stringify(value));
     } catch {
-      const text = '端末に保存できませんでした。このまま遊べますが、記録は残りません。';
-      if (!this.notices.includes(text)) this.notices.push(text);
+      this.notify('端末に保存できませんでした。このまま遊べますが、記録は残りません。');
     }
   }
 
   loadBest(): BestRecord | null {
-    return this.read<{ best: BestRecord | null }>(RECORDS, (v) => {
+    return this.read<{ best: BestRecord | null }>(RECORDS, { schema: 1, best: null }, (v) => {
       if (v.best === null) return { best: null };
       const b = v.best as Partial<BestRecord> | undefined;
       const ok = typeof b === 'object' && typeof b.distance === 'number' && Number.isFinite(b.distance) && b.distance >= 0
@@ -49,7 +55,7 @@ export class AppStorage {
   saveBest(best: BestRecord | null): void { this.write(RECORDS, { schema: 1, best }); }
 
   loadSettings(): Settings {
-    return this.read<Settings>(SETTINGS, (v) =>
+    return this.read<Settings>(SETTINGS, DEFAULT_SETTINGS, (v) =>
       (typeof v.invertPitch === 'boolean' && typeof v.wind === 'boolean' && ['auto', 'high', 'low'].includes(v.quality as string)
         ? { schema: 1, invertPitch: v.invertPitch, wind: v.wind, quality: v.quality as Settings['quality'] } : undefined))
       ?? { ...DEFAULT_SETTINGS };

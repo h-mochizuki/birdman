@@ -79,6 +79,36 @@ describe('操作', () => {
     i.up(2, 550);
     expect(i.sample(700, 0.01)).toEqual({ pitch: 0, turn: 1, taps: 1 });
   });
+  test('キーとスワイプは、起きた時刻の刻みから効く', () => {
+    const i = new FlightInput();
+    i.key('ArrowRight', true, false, 1000);
+    i.key('ArrowRight', false, false, 1050);
+    expect(i.sample(999, 0.15).turn).toBe(0);
+    expect(i.sample(1000, 0.15).turn).toBe(1);
+    expect(i.sample(1050, 0.15).turn).toBe(0);
+    i.down(1, 0, 0, 2000);
+    i.move(1, 90, 0, 2040);
+    i.up(1, 2080);
+    expect(i.sample(2039, 0.01).turn).toBe(0);
+    expect(i.sample(2040, 0.01).turn).toBe(1);
+    expect(i.sample(2080, 0.01).turn).toBe(0);
+  });
+  test('刻みの途中で描画される速さでも、舵の操作の結果が一致する', () => {
+    const play = (fps: number) => {
+      const input = new FlightInput();
+      const s = new FlightSession(SAMPLE_PROP, 'push', {}, input);
+      const events = [{ at: 3007, on: true }, { at: 4011, on: false }];
+      for (let k = 1; k <= fps * 8; k++) {
+        const wall = (k * 1000) / fps;
+        while (events[0] && events[0].at <= wall) { const e = events.shift()!; input.key('ArrowRight', e.on, false, e.at); }
+        s.advanceReal(1 / fps, wall, 1);
+      }
+      return s.state;
+    };
+    const a = play(60);
+    expect(Math.abs(a.position.x)).toBeGreaterThan(0.1);
+    expect(play(144).position.x).toBeCloseTo(a.position.x, 9);
+  });
   test('スペースキーの繰り返しは数えない', () => {
     const i = new FlightInput();
     i.key(' ', true, false, 10);
@@ -108,6 +138,17 @@ describe('保存', () => {
     expect(s.loadBest()).toBeNull();
     expect(m.data.get('birdman.records.broken')).toBe(raw);
     expect(s.notices).toHaveLength(1);
+  });
+  test('記録と設定の両方が壊れていても、知らせは 1 つで、次に開いたときは出ない', () => {
+    const m = memory({ 'birdman.records': '{', 'birdman.settings': '{' });
+    const s = new AppStorage(m);
+    s.loadBest();
+    s.loadSettings();
+    expect(s.notices).toHaveLength(1);
+    const next = new AppStorage(m);
+    expect(next.loadBest()).toBeNull();
+    expect(next.loadSettings()).toEqual(DEFAULT_SETTINGS);
+    expect(next.notices).toEqual([]);
   });
   test('保存できなくても例外にならず、1 回だけ知らせる', () => {
     const s = new AppStorage({ getItem: () => null, setItem: () => { throw new Error('容量不足'); } });

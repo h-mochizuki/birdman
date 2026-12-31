@@ -31,12 +31,14 @@ export const flightScreen = (ctx: AppContext): FlightScreen => {
   const barBox = el('div', { class: 'bar' }, bar);
   const note = el('p', { class: 'note', role: 'status' });
   const area = el('div', { class: 'flight-view', testid: 'flight-view' });
-  const help = ctx.helped ? null : el('div', { class: 'help' }, ...helpText(ctx).map((t) => el('p', {}, t)));
+  const lines = helpText(ctx);
+  const help = ctx.helped.has(lines.join()) ? null : el('div', { class: 'help' }, ...lines.map((t) => el('p', {}, t)));
+  ctx.helped.add(lines.join());
   const element = el('main', { class: 'screen flight' }, area,
     el('div', { class: 'hud left' }, el('span', {}, '距離'), distance),
     el('div', { class: 'hud right' }, el('span', {}, '体力'), stamina, barBox),
-    note, help, button('中断', 'abort', () => ctx.goHome(), 'abort'));
-  ctx.helped = true;
+    // 操縦や漕ぐ指が触れやすい下側を避けて上に置き、指が画面に触れている間は受け付けない
+    note, help, button('中断', 'abort', () => { if (!input.touching) ctx.goHome(); }, 'abort'));
 
   area.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -44,9 +46,9 @@ export const flightScreen = (ctx: AppContext): FlightScreen => {
     try { area.setPointerCapture(e.pointerId); } catch { /* 続ける */ }
     input.down(e.pointerId, e.clientX, e.clientY, e.timeStamp);
   });
-  area.addEventListener('pointermove', (e) => input.move(e.pointerId, e.clientX, e.clientY));
+  area.addEventListener('pointermove', (e) => input.move(e.pointerId, e.clientX, e.clientY, e.timeStamp));
   area.addEventListener('pointerup', (e) => input.up(e.pointerId, e.timeStamp));
-  area.addEventListener('pointercancel', (e) => input.cancel(e.pointerId));
+  area.addEventListener('pointercancel', (e) => input.cancel(e.pointerId, e.timeStamp));
   area.addEventListener('contextmenu', (e) => e.preventDefault());
   const onKey = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;

@@ -1,6 +1,6 @@
 // 機体の見た目。Design から形を作り、1 コマの状態を受けて動かす。性能の計算には何も返さない。
 import * as THREE from 'three';
-import { DEG, type Vec3, add, length, quatFromAxisAngle, sub, vec } from '../core/math';
+import { DEG, type Vec3, add, addScaled, dot, length, quatFromAxisAngle, smoothstep, sub, vec } from '../core/math';
 import { type CraftModel, type WingHalf, buildCraft, chordAt, rootSegment, wingHalves } from '../core/design/build';
 import type { ControlPart, Design, MaterialId, Part, Segment, WingPart } from '../core/design/types';
 import { segmentTransforms } from '../core/physics/pose';
@@ -32,38 +32,54 @@ const wingPiece = (w: WingPart, h: WingHalf, e0: number, e1: number, x0: number,
     ...xs.slice().reverse().map((x) => [x, camber * 4 * x * (1 - x) - thin * thickness(x)] as const),
   ];
   const pos: number[] = [];
+  const spans: number[] = [];
   const index: number[] = [];
-  const rows = [e0, e1];
-  for (const e of rows) {
+  // しなりを滑らかに見せるため、翼幅の方向に分ける
+  const steps = Math.max(1, Math.ceil((e1 - e0) * 8));
+  for (let row = 0; row <= steps; row++) {
+    const e = e0 + ((e1 - e0) * row) / steps;
     const c = chordAt(w, e);
     for (const [x, y] of loop) {
       const p = v3(w.position).addScaledVector(v3(h.span), e * h.length)
         .addScaledVector(v3(h.aft), (x - 0.25) * c).addScaledVector(v3(h.normal), y * c).sub(v3(origin));
       pos.push(p.x, p.y, p.z);
+      spans.push(e);
     }
   }
   const n = loop.length;
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    index.push(i, j, n + i, j, n + j, n + i);
+  for (let row = 0; row < steps; row++) {
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [row * n + i, row * n + ((i + 1) % n)];
+      index.push(a, b, n + a, b, n + b, n + a);
+    }
   }
-  for (let i = 1; i < n - 1; i++) index.push(0, i, i + 1, n, n + i + 1, n + i);
+  const end = steps * n;
+  for (let i = 1; i < n - 1; i++) index.push(0, i, i + 1, end, end + i + 1, end + i);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('eta', new THREE.Float32BufferAttribute(spans, 1));
   g.setIndex(index);
   const flat = g.toNonIndexed();
   flat.computeVertexNormals();
   g.dispose();
   return flat;
 };
-const rod = (a: Vec3, b: Vec3, r: number, material: THREE.Material): THREE.Mesh => {
+/** 長さ 1 の棒を、2 点の間に伸ばして置く */
+const placeRod = (m: THREE.Mesh, a: Vec3, b: Vec3): void => {
   const d = v3(sub(b, a));
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 8), material);
   m.position.copy(v3(a).addScaledVector(d, 0.5));
+  m.scale.y = d.length();
   m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+};
+const rod = (a: Vec3, b: Vec3, r: number, material: THREE.Material): THREE.Mesh => {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 8), material);
+  placeRod(m, a, b);
   return m;
 };
 
+/** しなりに合わせて動かす翼の一部と、翼に付いた補強ワイヤー */
+interface FlexPiece { partId: string; side: string; normal: Vec3; mesh: THREE.Mesh; base: Float32Array; tip: number }
+interface Brace { partId: string; side: string; normal: Vec3; mesh: THREE.Mesh; from: Vec3; to: Vec3; eta: number }
 interface Hinge { controlId: string; group: THREE.Group; axis: THREE.Vector3 }
 
 export class CraftMesh {
@@ -71,6 +87,8 @@ export class CraftMesh {
   readonly model: CraftModel;
   private readonly segments = new Map<Segment, THREE.Group>();
   private readonly hinges: Hinge[] = [];
+  private readonly flexPieces: FlexPiece[] = [];
+  private readonly braces: Brace[] = [];
   private readonly propGroups: { blades: THREE.Object3D; disc: THREE.Mesh }[] = [];
   private readonly cranks: THREE.Object3D[] = [];
   private readonly pilot: PilotMesh;
@@ -103,7 +121,17 @@ export class CraftMesh {
       case 'wing': case 'hTail': case 'vTail': this.addWing(p, parent); break;
       case 'control': break; // 翼と一緒に作る
       case 'frame': parent.add(rod(p.position, p.end, p.diameter / 2, lambert(FRAME_COLOR[p.material]))); break;
-      case 'wire': parent.add(rod(p.position, p.end, Math.max(0.0025, p.diameter / 2), lambert(0x39434d))); break;
+      case 'wire': {
+        const mesh = rod(p.position, p.end, Math.max(0.0025, p.diameter / 2), lambert(0x39434d));
+        parent.add(mesh);
+        const w = byId.get(p.targetId);
+        if (p.use !== 'brace' || !w || !('span' in w) || w.type === 'vTail') break;
+        for (const h of wingHalves(w)) {
+          const eta = dot(sub(p.end, w.position), h.span) / h.length;
+          if (eta > 0) this.braces.push({ partId: w.id, side: h.unit, normal: h.normal, mesh, from: p.position, to: p.end, eta: Math.min(1, eta) });
+        }
+        break;
+      }
       case 'pedal': {
         const crank = new THREE.Group();
         const metal = lambert(0x59636e);
@@ -164,6 +192,16 @@ export class CraftMesh {
     const main = lambert(WING_COLOR[w.material]);
     const accent = lambert(0xe8512a);
     const controls = this.design.parts.filter((p): p is ControlPart => p.type === 'control' && p.hostId === w.id);
+    const flexible = (h: WingHalf, geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh => {
+      const mesh = new THREE.Mesh(geometry, material);
+      if (h.unit !== 'whole') {
+        mesh.frustumCulled = false; // 形を変えるため、元の形での判定を使わない
+        this.flexPieces.push({
+          partId: w.id, side: h.unit, normal: h.normal, mesh, base: Float32Array.from(geometry.getAttribute('position').array), tip: 0,
+        });
+      }
+      return mesh;
+    };
     for (const h of wingHalves(w)) {
       const mine = controls.filter((c) => c.side === 'both' || h.unit === 'whole' || c.side === h.unit);
       const cuts = [...new Set([0, 0.88, 1, ...mine.flatMap((c) => [c.from, c.to])])].sort((a, b) => a - b);
@@ -173,7 +211,7 @@ export class CraftMesh {
         const covering = mine.filter((c) => c.from <= e0 + 1e-6 && c.to >= e1 - 1e-6);
         const ratio = Math.max(0, ...covering.map((c) => c.chordRatio));
         if (ratio < 1) {
-          parent.add(new THREE.Mesh(wingPiece(w, h, e0, e1, 0, 1 - ratio, vec()), e0 >= 0.88 && w.type === 'wing' ? accent : main));
+          parent.add(flexible(h, wingPiece(w, h, e0, e1, 0, 1 - ratio, vec()), e0 >= 0.88 && w.type === 'wing' ? accent : main));
         }
       }
       for (const c of mine) {
@@ -183,7 +221,7 @@ export class CraftMesh {
           vec(h.aft.x * (x - 0.25) * chordAt(w, mid), h.aft.y * (x - 0.25) * chordAt(w, mid), h.aft.z * (x - 0.25) * chordAt(w, mid)));
         const group = new THREE.Group();
         group.position.copy(v3(pivot));
-        group.add(new THREE.Mesh(wingPiece(w, h, c.from, c.to, c.chordRatio >= 1 ? 0 : x, 1, pivot), accent));
+        group.add(flexible(h, wingPiece(w, h, c.from, c.to, c.chordRatio >= 1 ? 0 : x, 1, pivot), accent));
         parent.add(group);
         // 後縁が法線と逆の側へ動く向きを正とする
         this.hinges.push({ controlId: c.id, group, axis: v3(h.normal).cross(v3(h.aft)).normalize() });
@@ -198,6 +236,12 @@ export class CraftMesh {
       const tf = segmentTransforms(this.model, { ...frame, armRate: 0 });
       for (const [segment, g] of this.segments) {
         g.position.copy(v3(tf[segment].point(vec())));
+        // 計算では、脚に付いたパーツを脚の中心と一緒に動かす。見た目では、立った姿勢でも足から離れないように足先に合わせる
+        const leg = segment === 'legL' || segment === 'legR' ? this.model.body.find((b) => b.segment === segment) : undefined;
+        if (leg) {
+          const away = 1 - smoothstep(frame.postureBlend);
+          g.position.add(v3(sub(leg.run.center, leg.flight.center)).multiplyScalar(away));
+        }
         const sign = segment === 'armR' ? 1 : segment === 'armL' ? -1 : 0;
         const q = quatFromAxisAngle(vec(0, 0, 1), sign * frame.armAngle * DEG);
         g.quaternion.set(q.x, q.y, q.z, q.w);
@@ -207,6 +251,21 @@ export class CraftMesh {
       const deg = frame.controls.find((c) => c.partId === h.controlId)?.deg ?? 0;
       h.group.quaternion.setFromAxisAngle(h.axis, deg * DEG);
     }
+    const tipOf = (x: { partId: string; side: string }): number =>
+      frame.wingFlex.find((f) => f.partId === x.partId && f.side === x.side)?.tip ?? 0;
+    for (const f of this.flexPieces) {
+      const tip = tipOf(f);
+      if (Math.abs(tip - f.tip) < 1e-3) continue;
+      f.tip = tip;
+      const position = f.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const eta = f.mesh.geometry.getAttribute('eta');
+      for (let i = 0; i < position.count; i++) {
+        const d = tip * eta.getX(i) ** 2;
+        position.setXYZ(i, f.base[i * 3]! + f.normal.x * d, f.base[i * 3 + 1]! + f.normal.y * d, f.base[i * 3 + 2]! + f.normal.z * d);
+      }
+      position.needsUpdate = true;
+    }
+    for (const b of this.braces) placeRod(b.mesh, b.from, addScaled(b.to, b.normal, tipOf(b) * b.eta ** 2));
     const blur = Math.min(1, frame.propRpm / 120);
     for (const p of this.propGroups) {
       p.blades.rotation.z = -frame.propAngle;

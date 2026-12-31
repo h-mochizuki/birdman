@@ -27,6 +27,12 @@ export interface WingSection extends Owner {
   /** 翼根から翼端への位置 0〜1 */
   eta: number;
   controls: SectionControl[];
+  /** しなる翼の片側の番号（CraftModel.flexes）。しならない翼は −1 */
+  flex: number;
+}
+/** しなる翼の片側。length は長さ、stiffness は翼端のたわみの比が 1 になる曲げモーメント N·m */
+export interface FlexHalf {
+  partId: string; side: 'left' | 'right'; span: Vec3; normal: Vec3; length: number; stiffness: number; kgm2: number;
 }
 export interface WingInfo {
   partId: string; type: WingPart['type']; segment: Segment | null;
@@ -38,7 +44,7 @@ export interface WingInfo {
   foil: Airfoil;
 }
 export interface DragElement extends Owner { pos: Vec3; axes: [Vec3, Vec3, Vec3]; cda: Vec3 }
-export interface ContactPoint extends Owner { pos: Vec3 }
+export interface ContactPoint extends Owner { pos: Vec3; flex?: number }
 export interface BodySegment {
   segment: Segment; mass: number; box: { w: number; t: number; l: number }; armOut: boolean;
   flight: { center: Vec3; axis: Vec3; cda: Vec3 };
@@ -61,6 +67,7 @@ export interface CraftModel {
   masses: MassElement[];
   wings: WingInfo[];
   sections: WingSection[];
+  flexes: FlexHalf[];
   drags: DragElement[];
   contacts: ContactPoint[];
   controls: ControlInfo[];
@@ -124,6 +131,7 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
   const masses: MassElement[] = [];
   const wings: WingInfo[] = [];
   const sections: WingSection[] = [];
+  const flexes: FlexHalf[] = [];
   const drags: DragElement[] = [];
   const contacts: ContactPoint[] = [];
   const props: CraftModel['props'] = [];
@@ -155,6 +163,14 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
     for (const half of halves) {
       const owner = { partId: w.id, unit: half.unit, segment };
       const dy = half.length / n;
+      let flex = -1;
+      if (half.unit !== 'whole') {
+        flex = flexes.length;
+        flexes.push({
+          partId: w.id, side: half.unit === 'left' ? 'left' : 'right', span: half.span, normal: half.normal, length: half.length, kgm2,
+          stiffness: mat.wingStiffness * w.spar * w.chord ** 2 * braceFactor(design, w, half, tuning),
+        });
+      }
       for (let i = 0; i < n; i++) {
         const eta = (i + 0.5) / n;
         const chord = chordAt(w, eta);
@@ -166,7 +182,7 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
           const fraction = overlap(i / n, (i + 1) / n, c.from, c.to) * n;
           if (fraction > 1e-9) cs.push({ controlId: c.id, fraction, ratio: c.chordRatio });
         }
-        sections.push({ ...owner, wing: wingIndex, pos, a: half.aft, n: half.normal, chord, dy, area: dS, eta, controls: cs });
+        sections.push({ ...owner, wing: wingIndex, pos, a: half.aft, n: half.normal, chord, dy, area: dS, eta, controls: cs, flex });
         const m = dS * kgm2;
         masses.push({
           ...owner, mass: m, pos: addScaled(pos, half.aft, 0.15 * chord),
@@ -174,7 +190,7 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
             (m * chord * chord) / 12, (m * dy * dy) / 12, (m * (chord * chord + dy * dy)) / 12),
         });
       }
-      contacts.push({ ...owner, pos: addScaled(w.position, half.span, half.length) });
+      contacts.push({ ...owner, pos: addScaled(w.position, half.span, half.length), flex });
       for (const c of controls) {
         if (!controlCovers(c.side, half.unit)) continue;
         const mid = (c.from + c.to) / 2;
@@ -298,7 +314,7 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
   const hasPedal = design.parts.some((p) => p.type === 'pedal');
   const wires = design.parts.filter((p): p is WirePart => p.type === 'wire' && p.use === 'control');
   return {
-    design, tuning, posture: design.pilot.posture, body, masses, wings, sections, drags, contacts,
+    design, tuning, posture: design.pilot.posture, body, masses, wings, sections, flexes, drags, contacts,
     controls: design.parts.filter((p): p is ControlPart => p.type === 'control').map((part) => {
       const mine = wires.filter((w) => w.targetId === part.id);
       const host = byId.get(part.hostId) as WingPart | undefined;
@@ -320,6 +336,13 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
     partsMass: masses.reduce((s, m) => s + m.mass, 0),
   };
 }
+
+/** 補強ワイヤーによる剛性の倍率。片側に複数あれば、最も外側のものだけを使う */
+const braceFactor = (design: Design, w: WingPart, half: WingHalf, tuning: Tuning): number => {
+  const at = design.parts.map((p) => (p.type === 'wire' && p.use === 'brace' && p.targetId === w.id
+    ? dot(sub(p.end, w.position), half.span) / half.length : 0));
+  return 1 + tuning.braceGain * Math.min(1, Math.max(0, ...at));
+};
 
 /** フレーム上で、基準点に最も近い点の位置 0〜1 */
 export const frameRoot = (f: FramePart): number => {

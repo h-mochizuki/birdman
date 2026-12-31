@@ -33,6 +33,10 @@ const ball = (r: number, color: number): THREE.Mesh =>
 const GRIP: Record<CraftModel['posture'], Vec3> = {
   prone: vec(0.17, -0.24, -1.42), sit: vec(0.2, 0.3, -0.42), legsDown: vec(0.24, 0.14, -1.05),
 };
+/** 体重移動でもがくときの手の位置。操縦者の視界に入る */
+const REACH: Record<CraftModel['posture'], Vec3> = {
+  prone: vec(0.16, -0.12, -1.5), sit: vec(0.2, 0.58, -0.62), legsDown: vec(0.18, 0.26, -1.36),
+};
 const mix = (a: Vec3, b: Vec3, t: number): Vec3 => lerpVec(a, b, t);
 
 export class PilotMesh {
@@ -63,6 +67,10 @@ export class PilotMesh {
     const s = frame.bodyShift;
     const t = frame.time;
     const running = 1 - blend;
+    const limit = model.tuning.pilot.shiftMax[model.posture];
+    const lean = { x: s.x / limit.x, z: s.z / limit.z };
+    // 動かし始めてすぐに手が上がり、体が戻ると手も戻る
+    const effort = Math.min(1, 3 * Math.max(Math.abs(lean.x), Math.abs(lean.z)));
     const center = (i: number): Vec3 => tf[model.body[i]!.segment].point(model.body[i]!.flight.center);
     const head = center(0);
     const torso = center(1);
@@ -94,13 +102,22 @@ export class PilotMesh {
         const grip = GRIP[model.posture];
         hand = mix(runHand, vec(sign * grip.x, grip.y, grip.z), blend);
       }
-      if (frame.struggling) {
-        const k = t * 17 + (left ? 1.7 : 0);
-        hand = vec(hand.x + sign * 0.03 + s.x * 0.8 + 0.07 * Math.sin(k), hand.y + 0.1 + 0.13 * Math.sin(k * 1.27), hand.z + 0.07 * Math.cos(k));
+      // 腕に羽を付けた機体の手は視界の外にある。操縦者の視点に限り、手を前へ出して、もがく様子を見せる
+      const winged = model.body[armIndex]!.armOut;
+      if (effort > 0 && (!winged || fromPilot)) {
+        const k = t * 11 + (left ? 1.7 : 0);
+        const wave = frame.struggling ? 1 : 0;
+        const r = REACH[model.posture];
+        // 体を寄せた側へ両手が流れ、機首上げでは上へ、機首下げでは下へ動く
+        const to = vec(
+          sign * r.x + s.x + 0.1 * lean.x + wave * 0.035 * Math.sin(k), r.y + 0.09 * lean.z + wave * 0.06 * Math.sin(k * 1.27),
+          r.z + s.z + wave * 0.05 * Math.cos(k),
+        );
+        hand = mix(hand, to, smoothstep(effort));
       }
       const elbow = mix(shoulder, hand, 0.5);
       elbow.x += sign * 0.04;
-      elbow.y -= model.body[armIndex]!.armOut ? 0 : 0.05;
+      elbow.y -= winged && effort === 0 ? 0 : 0.05;
       this.arms[i]!.set(shoulder, elbow);
       this.foreArms[i]!.set(elbow, hand);
       this.hands[i]!.position.set(hand.x, hand.y, hand.z);

@@ -16,6 +16,8 @@ export interface CraftFrame {
   position: Vec3; q: Quat;
   bodyShift: { x: number; z: number }; postureBlend: number; armAngle: number; struggling: boolean;
   controls: { partId: string; deg: number }[];
+  /** 翼端のたわみ m */
+  wingFlex: { partId: string; side: 'left' | 'right'; tip: number }[];
   /** ペダルとプロペラの回転角 rad、時刻 s */
   pedalAngle: number; propAngle: number; propRpm: number; time: number;
 }

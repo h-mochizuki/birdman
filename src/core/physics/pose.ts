@@ -1,6 +1,6 @@
 // 姿勢、体重移動、腕の角度に合わせて、要素の位置を変える。
 import {
-  DEG, type Vec3, add, cross, lerpVec, quatFromAxisAngle, rotate, smoothstep, sub, vec,
+  DEG, type Vec3, add, addScaled, cross, lerpVec, quatFromAxisAngle, rotate, scale, smoothstep, sub, vec,
 } from '../math';
 import {
   type ContactPoint, type CraftModel, type DragElement, type WingInfo, type WingSection, bodyMassElement,
@@ -16,6 +16,8 @@ export interface PoseState {
   /** 腕の角度（度、上が正）と、その速さ（度/秒） */
   armAngle: number;
   armRate: number;
+  /** 翼端のたわみ m（CraftModel.flexes の順、法線の向きが正）。省くと、しならない */
+  flex?: readonly number[];
 }
 export const FLIGHT_POSE: PoseState = { postureBlend: 1, bodyShift: { x: 0, z: 0 }, armAngle: 0, armRate: 0 };
 
@@ -26,6 +28,8 @@ export interface PosedCraft {
   sections: PosedSection[];
   drags: PosedDrag[];
   contacts: ContactPoint[];
+  /** contacts のうち、操縦者の体の分 */
+  bodyContacts: ContactPoint[];
   masses: MassElement[];
   props: CraftModel['props'];
   wings: WingInfo[];
@@ -65,6 +69,42 @@ export function segmentTransforms(model: CraftModel, pose: PoseState): Record<Se
   return out;
 }
 
+/** 翼端のたわみ tip のとき、翼幅の位置 eta での移動量と傾き。根元から離れるほど大きく曲がる */
+export const flexAt = (tip: number, eta: number, length: number): { offset: number; angle: number } =>
+  ({ offset: tip * eta * eta, angle: Math.atan((2 * tip * eta) / length) });
+
+/** 翼の区間と、パーツの接触点。しなりで動くのは、この 2 つだけ */
+const poseFlexible = (
+  model: CraftModel, pose: PoseState, tf: Record<Segment, SegmentTransform>,
+): { sections: PosedSection[]; contacts: ContactPoint[] } => {
+  const tipOf = (flex: number | undefined): number => (flex === undefined || flex < 0 ? 0 : pose.flex?.[flex] ?? 0);
+  const contacts: ContactPoint[] = [];
+  for (const c of model.contacts) {
+    const tip = tipOf(c.flex);
+    const pos = tip === 0 ? c.pos : addScaled(c.pos, model.flexes[c.flex!]!.normal, tip);
+    contacts.push({ ...c, pos: c.segment ? tf[c.segment].point(pos) : pos });
+  }
+  const sections = model.sections.map((rigid): PosedSection => {
+    let s = rigid;
+    const tip = tipOf(s.flex);
+    if (tip !== 0) {
+      const h = model.flexes[s.flex]!;
+      const { offset, angle } = flexAt(tip, s.eta, h.length);
+      s = { ...s, pos: addScaled(s.pos, h.normal, offset), n: addScaled(scale(h.normal, Math.cos(angle)), h.span, -Math.sin(angle)) };
+    }
+    if (!s.segment) return { ...s, velocity: ZERO };
+    const t = tf[s.segment];
+    const pos = t.point(s.pos);
+    return { ...s, pos, a: t.direction(s.a), n: t.direction(s.n), velocity: t.velocity(pos) };
+  });
+  return { sections, contacts };
+};
+/** 姿勢、体重移動、腕が craft のときと同じなら、しなりの分だけを求め直す */
+export const updateFlex = (craft: PosedCraft, pose: PoseState): PosedCraft => {
+  const { sections, contacts } = poseFlexible(craft.model, pose, segmentTransforms(craft.model, pose));
+  return { ...craft, sections, contacts: [...craft.bodyContacts, ...contacts] };
+};
+
 export function poseCraft(model: CraftModel, pose: PoseState = FLIGHT_POSE): PosedCraft {
   const tf = segmentTransforms(model, pose);
   const blend = smoothstep(pose.postureBlend);
@@ -101,7 +141,8 @@ export function poseCraft(model: CraftModel, pose: PoseState = FLIGHT_POSE): Pos
   const fz = pose.bodyShift.z / max.z;
   const fx = pose.bodyShift.x / max.x;
   limb(Math.abs(fz), fz > 0 ? vec(0, 0.4, -0.5) : vec(0, -0.4, 0.5), true);
-  limb(Math.abs(fx), vec(fx > 0 ? 0.7 : -0.7, 0, 0), false);
+  const reach = model.tuning.pilot.limbReach;
+  limb(Math.abs(fx), vec(pose.bodyShift.x + (fx > 0 ? reach : -reach), 0, 0), false);
 
   for (const m of model.masses) masses.push(m.segment ? { ...m, pos: tf[m.segment].point(m.pos) } : m);
   for (const d of model.drags) {
@@ -112,18 +153,15 @@ export function poseCraft(model: CraftModel, pose: PoseState = FLIGHT_POSE): Pos
       ...d, pos, axes: [t.direction(d.axes[0]), t.direction(d.axes[1]), t.direction(d.axes[2])], velocity: t.velocity(pos),
     });
   }
-  for (const c of model.contacts) contacts.push(c.segment ? { ...c, pos: tf[c.segment].point(c.pos) } : c);
-  const sections = model.sections.map((s): PosedSection => {
-    if (!s.segment) return { ...s, velocity: ZERO };
-    const t = tf[s.segment];
-    const pos = t.point(s.pos);
-    return { ...s, pos, a: t.direction(s.a), n: t.direction(s.n), velocity: t.velocity(pos) };
-  });
   const props = model.props.map((p) => (p.segment ? { ...p, pos: tf[p.segment].point(p.pos) } : p));
   const wings = model.wings.map((w): WingInfo => {
     if (!w.segment) return w;
     const t = tf[w.segment];
     return { ...w, root: t.point(w.root), normal: t.direction(w.normal), spanAxis: t.direction(w.spanAxis) };
   });
-  return { model, sections, drags, contacts, masses, props, wings, mass: massProperties(masses) };
+  const flexible = poseFlexible(model, pose, tf);
+  return {
+    model, sections: flexible.sections, drags, contacts: [...contacts, ...flexible.contacts], bodyContacts: contacts,
+    masses, props, wings, mass: massProperties(masses),
+  };
 }

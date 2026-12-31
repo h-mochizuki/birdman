@@ -123,7 +123,7 @@ describe('重量と慣性', () => {
     expect(g.cg.z).toBeCloseTo(0.19, 1);
     expect(g.wingArea).toBeCloseTo(19.8, 9);
     const p = designSummary(SAMPLE_PROP);
-    expect(p.mass).toBeCloseTo(88.6, 0); // 計器 0.3 kg は段階 4 で加える
+    expect(p.mass).toBeCloseTo(87.8, 0); // 計器 0.3 kg は段階 4 で加える。前フレームを細くした分、設計の手計算より軽い
     expect(p.wingArea).toBeCloseTo(24, 9);
   });
   test('パーツを後ろへ動かすと、重心も後ろへ動く', () => {

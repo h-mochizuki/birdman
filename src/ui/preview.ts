@@ -26,7 +26,7 @@ export class Preview {
     return {
       position: vec(0, TUNING.launch.height - buildCraft(design).deckY, TUNING.launch.runway * 0.35), q,
       bodyShift: { x: 0, z: 0 }, postureBlend: method === 'run' ? 0 : 1, armAngle: 0, struggling: false,
-      controls: [], pedalAngle: 0.6, propAngle: 0.5, propRpm: 0, time: 0,
+      controls: [], wingFlex: [], pedalAngle: 0.6, propAngle: 0.5, propRpm: 0, time: 0,
     };
   }
   render(elapsed: number): void {

@@ -87,7 +87,7 @@ button { cursor: pointer; touch-action: manipulation; }
 .bar i { display: block; height: 100%; background: #1f8a5b; }
 .bar.low i { background: var(--accent); }
 .button.abort {
-  position: absolute; left: calc(12px + var(--safe-l)); bottom: calc(12px + var(--safe-b)); min-height: 44px; min-width: 64px;
+  position: absolute; left: calc(12px + var(--safe-l)); top: calc(62px + var(--safe-t)); min-height: 44px; min-width: 64px;
   padding: 0 14px; background: rgba(255, 255, 255, 0.86); border: 0;
 }
 .note {
@@ -96,7 +96,7 @@ button { cursor: pointer; touch-action: manipulation; }
 }
 .note:empty { display: none; }
 .help {
-  position: absolute; left: 50%; bottom: calc(72px + var(--safe-b)); transform: translateX(-50%); width: min(420px, calc(100% - 32px));
+  position: absolute; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translateX(-50%); width: min(420px, calc(100% - 32px));
   padding: 10px 16px; border-radius: 14px; background: rgba(18, 41, 59, 0.82); color: #fff; pointer-events: none; transition: opacity 0.5s;
 }
 .help p + p { margin-top: 4px; }

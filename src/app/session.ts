@@ -35,7 +35,8 @@ export class FlightSession {
   advanceReal(elapsed: number, wall: number, scale: number): void {
     if (scale <= 0) return;
     const real = Math.min(MAX_FRAME, elapsed);
-    const start = wall - real * 1000;
+    // 前の描画から持ち越した分だけ、刻みの時刻は早い
+    const start = wall - (real + this.runner.remainder / scale) * 1000;
     let k = 0;
     this.runner.advance(real * scale, () => this.input.sample(start + (++k * STEP * 1000) / scale, STEP));
   }
@@ -54,7 +55,7 @@ export class FlightSession {
       position: lerpVec(s.position, e.position, t), q: slerp(s.q, e.q, t),
       bodyShift: { x: lerp(s.bodyShift.x, e.bodyShift.x, t), z: lerp(s.bodyShift.z, e.bodyShift.z, t) },
       postureBlend: lerp(s.postureBlend, e.postureBlend, t), armAngle: lerp(s.armAngle, e.armAngle, t),
-      struggling: e.struggling, controls: e.controls,
+      struggling: e.struggling, controls: e.controls, wingFlex: e.wingFlex,
       pedalAngle: lerp(a.pedalAngle, b.pedalAngle, t), propAngle: lerp(a.propAngle, b.propAngle, t),
       propRpm: e.propRpm, time: lerp(s.time, e.time, t),
     };

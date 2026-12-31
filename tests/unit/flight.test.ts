@@ -25,8 +25,8 @@ describe('つり合いと安定', () => {
       c.parts = c.parts.filter((x) => x.id !== 'wing' && x.type !== 'wire');
       c.parts.push({ ...w, id: 'l', side: 'left', span: small === 'left' ? 8.5 : 9 }, { ...w, id: 'r', side: 'right', span: small === 'right' ? 8.5 : 9 });
     });
-    const r = run(air(uneven('right'), 9), 5);
-    const l = run(air(uneven('left'), 9), 5);
+    const r = run(air(uneven('right'), 9), 6);
+    const l = run(air(uneven('left'), 9), 6);
     expect(r.position.x).toBeGreaterThan(0.5);
     expect(l.position.x).toBeCloseTo(-r.position.x, 6);
   });
@@ -165,6 +165,36 @@ describe('舵と体重移動', () => {
       expect(right.position.x).toBeGreaterThan(2);
       expect(rollOf(right)).toBeGreaterThan(3);
       expect(left.position.x).toBeCloseTo(-right.position.x, 6);
+    }
+  });
+  test('短く曲がって手を離すと、傾きは増え続けず、逆の操作で戻せる', () => {
+    for (const d of [SAMPLE_GLIDER, SAMPLE_PROP]) {
+      const sim = air(d, 8.9, 300);
+      const top = Math.abs(rollOf(run(sim, 2, { pilot: () => ({ turn: 1 }), hz: 1.5 })));
+      let max = 0;
+      run(sim, 20, { hz: 1.5, each: (s) => { max = Math.max(max, Math.abs(rollOf(s))); } });
+      expect(max).toBeLessThan(top + 3);
+      expect(Math.abs(rollOf(sim.state))).toBeLessThan(max);
+      expect(rollOf(run(sim, 3, { pilot: () => ({ turn: -1 }), hz: 1.5 }))).toBeLessThan(0);
+    }
+  });
+  test('翼は揚力でしなり、効果を切るとしならない', () => {
+    const tips = (wingFlex: boolean) => run(createSimulation(SAMPLE_PROP, 'push', { start: levelStart(8, 100), effects: { wingFlex } }), 5)
+      .wingFlex.filter((f) => f.partId === 'wing').map((f) => f.tip);
+    const [left, right] = tips(true);
+    expect(left).toBeGreaterThan(0.5);
+    expect(left).toBeLessThan(2);
+    expect(right).toBeCloseTo(left!, 9);
+    expect(tips(false)).toEqual([0, 0]);
+  });
+  test('腕に羽を付けた機体は、体重移動で、操作した側へ機首が向く', () => {
+    for (const m of ['run', 'push', 'catapult'] as const) {
+      const heading = (turn: number) => {
+        const f = rotate(flight(SAMPLE_ARM, m, { pilot: (s) => ({ turn: s.phase === 'flight' ? turn : 0 }) }).state.q, vec(0, 0, -1));
+        return Math.atan2(f.x, -f.z);
+      };
+      expect(heading(1)).toBeGreaterThan(0.02);
+      expect(heading(-1)).toBeCloseTo(-heading(1), 6);
     }
   });
   test('つながっていない舵は動かず、つなぎ方を変えると動く舵が変わる', () => {

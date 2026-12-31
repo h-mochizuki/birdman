@@ -7,12 +7,12 @@ import { buildCraft } from '../design/build';
 import type { Design, LaunchMethod } from '../design/types';
 import { type DeepPartial, type Tuning, makeTuning } from '../tuning';
 import { courseDistance } from '../course';
-import { type AeroResult, computeAero, dampingRate, substepsFor } from './aero';
+import { type AeroResult, computeAero, motionRate, substepsFor } from './aero';
 import { effectiveControls, stepBodyShift, stepControls } from './control';
 import { launchForces } from './launch';
-import { shoulderLoads } from './loads';
+import { type ArmLoads, NO_ARM_LOADS, shoulderLoads, stepFlex } from './loads';
 import { addedMass } from './mass';
-import { type PosedCraft, poseCraft } from './pose';
+import { type PosedCraft, type PoseState, poseCraft, updateFlex } from './pose';
 import { type PedalState, initialPedal, stepPedal } from './propulsion';
 import { type StaminaState, initialStamina, stepStamina } from './stamina';
 
@@ -89,6 +89,7 @@ class FlightSimulation implements Simulation {
   /** 重心の世界位置、姿勢、機体座標の速度と角速度 */
   private m: Motion;
   private craft: PosedCraft;
+  private lastPose: PoseState | null = null;
   private phase: SimState['phase'];
   private time = 0;
   private blend: number;
@@ -97,6 +98,9 @@ class FlightSimulation implements Simulation {
   private controlDeg: Record<string, number> = {};
   private flapTime = -1;
   private armAngle = 0;
+  /** 腕の角度の速さ（度/秒、上が正）と、直前の刻みの腕の負荷 */
+  private armRate = 0;
+  private arms: ArmLoads = NO_ARM_LOADS;
   private pedal: PedalState = initialPedal();
   private stamina: StaminaState = initialStamina();
   private external = 0;
@@ -104,6 +108,8 @@ class FlightSimulation implements Simulation {
   private speed = 0;
   private takeoffSpeed = 0;
   private shoulders = { left: 0, right: 0 };
+  /** 翼端のたわみ m（CraftModel.flexes の順） */
+  private flex: number[] = [];
   private maxAlpha = 0;
   private distance = 0;
 
@@ -149,7 +155,7 @@ class FlightSimulation implements Simulation {
       legPower: pedal.legPower, legTorque: pedal.legTorque,
       externalForce: this.external, rollingResistance: this.rolling,
       loads: [armLoad('shoulderL', this.shoulders.left), armLoad('shoulderR', this.shoulders.right)],
-      broken: [], wingFlex: [],
+      broken: [], wingFlex: this.model.flexes.map((h, i) => ({ partId: h.partId, side: h.side, tip: this.flex[i] ?? 0 })),
       distance: this.distance, turned: false, maxAlphaDeg: this.maxAlpha / DEG,
     };
   }
@@ -171,7 +177,14 @@ class FlightSimulation implements Simulation {
     return sub(this.m.p, rotate(this.m.q, this.craft.mass.cg));
   }
   private pose(armRate: number): PosedCraft {
-    return poseCraft(this.model, { postureBlend: this.blend, bodyShift: this.shift, armAngle: this.armAngle, armRate });
+    const next: PoseState = {
+      postureBlend: this.blend, bodyShift: this.shift, armAngle: this.armAngle, armRate, flex: this.flex,
+    };
+    const p = this.lastPose;
+    const still = p !== null && p.postureBlend === next.postureBlend && p.armAngle === next.armAngle && p.armRate === next.armRate
+      && p.bodyShift.x === next.bodyShift.x && p.bodyShift.z === next.bodyShift.z;
+    this.lastPose = next;
+    return still ? updateFlex(this.craft, next) : poseCraft(this.model, next);
   }
 
   /** 体力、漕ぎ、舵、体重移動、腕を更新し、要素の位置を求め直す */
@@ -197,7 +210,6 @@ class FlightSimulation implements Simulation {
       this.flapTime = 0;
       flaps = 1;
     }
-    const before = this.armAngle;
     this.updateArms(dt);
 
     this.stamina = stepStamina(this.stamina, {
@@ -207,24 +219,39 @@ class FlightSimulation implements Simulation {
       armLoad: Math.max(this.shoulders.left, this.shoulders.right) / t.limits.shoulder,
       flaps, sinceTap: this.flapTime >= 0 ? 0 : this.pedal.sinceTap,
     }, t, dt);
-    this.craft = this.pose((this.armAngle - before) / dt);
+    this.craft = this.pose(this.armRate);
   }
 
+  /**
+   * 腕の角度を進める。動く速さは、翼に働く力に逆らって腕が出せる力で決まる。
+   * 決めた速さで必ず動かすと、大きな翼を付けた腕が、出せるはずのない仕事をする
+   */
   private updateArms(dt: number): void {
     const a = this.t.arm;
     const holding = this.model.body.some((b) => b.armOut);
+    const before = this.armAngle;
+    let target = 0;
+    let strength = this.t.limits.shoulder;
     if (this.stamina.exhausted && holding) {
+      // 支える力がなくなり、翼に押されて上へ折れる
       this.flapTime = -1;
-      this.armAngle = Math.min(a.collapseDeg, this.armAngle + a.collapseRateDeg * dt);
-      return;
+      target = Math.min(a.collapseDeg, before + a.collapseRateDeg * dt);
+      strength = 0;
+    } else if (this.flapTime >= 0) {
+      this.flapTime += dt;
+      if (this.flapTime < a.flapTime) target = -a.flapDeg * Math.sin((Math.PI * this.flapTime) / a.flapTime) ** 2;
+      else if (before === 0) this.flapTime = -1;
     }
-    if (this.flapTime < 0) return;
-    this.flapTime += dt;
-    if (this.flapTime >= a.flapTime) {
+    let rate = (target - before) / dt;
+    if (this.arms.damping > 0) {
+      const at = (moment: number): number => this.armRate + (this.arms.up - moment) / this.arms.damping / DEG;
+      rate = strength === 0 ? Math.min(rate, Math.max(0, at(0))) : clamp(rate, Math.min(0, at(strength)), Math.max(0, at(-strength)));
+    }
+    this.armRate = rate;
+    this.armAngle = before + rate * dt;
+    if (this.flapTime >= a.flapTime && Math.abs(this.armAngle) < 1e-9) {
       this.flapTime = -1;
       this.armAngle = 0;
-    } else {
-      this.armAngle = -a.flapDeg * Math.sin((Math.PI * this.flapTime) / a.flapTime) ** 2;
     }
   }
 
@@ -292,10 +319,8 @@ class FlightSimulation implements Simulation {
       return { du: vec(F.x / linear.x, F.y / linear.y, F.z / linear.z), dw: mat3MulVec(inverse, T) };
     };
 
-    const speed = length(sub(this.m.u, rotateInv(this.m.q, this.wind)));
-    const n = substepsFor(
-      dampingRate(this.craft, speed, linear, vec(eff[0], eff[4], eff[8])), dt, t,
-    );
+    const air = sub(this.m.u, rotateInv(this.m.q, this.wind));
+    const n = substepsFor(motionRate(this.craft, air, this.m.w, linear, inverse), dt, t);
     const h = dt / n;
     let last: AeroResult | null = null;
     for (let i = 0; i < n; i++) {
@@ -325,6 +350,8 @@ class FlightSimulation implements Simulation {
 
   private updateLoads(aero: AeroResult, felt: Vec3, dt: number): void {
     const now = shoulderLoads(this.craft, aero, felt, this.blend);
+    this.arms = now.arms;
+    if (this.effects.wingFlex) this.flex = stepFlex(this.craft, aero, felt, this.flex, dt);
     const k = 1 - Math.exp(-dt / this.t.loadLag);
     this.shoulders = {
       left: this.shoulders.left + (now.left - this.shoulders.left) * k,
@@ -342,7 +369,8 @@ class FlightSimulation implements Simulation {
     const { m } = this;
     const cg = this.craft.mass.cg;
     const up = rotateInv(m.q, vec(0, 1, 0));
-    const touching = this.craft.contacts.some((c) => m.p.y + dot(sub(c.pos, cg), up) <= 0);
+    const base = dot(cg, up);
+    const touching = this.craft.contacts.some((c) => m.p.y - base + dot(c.pos, up) <= 0);
     if (!touching && this.time < this.t.rules.maxFlightTime) return;
     this.phase = 'ended';
     this.result = {

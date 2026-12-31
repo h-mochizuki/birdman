@@ -25,6 +25,8 @@ export class FixedRunner {
     }
     return n;
   }
+  /** まだ進めていない時間（秒） */
+  get remainder(): number { return this.rest; }
   /** 直前の 2 つの状態の間の、描画する位置 0〜1 */
   get fraction(): number { return Math.min(1, Math.max(0, this.rest / STEP)); }
 }

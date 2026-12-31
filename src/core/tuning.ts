@@ -11,7 +11,7 @@ const cda = (front: number, vertical: number, side: number): Vec3 => ({ x: side,
 
 const VALUES = {
   env: { rho: 1.2, g: 9.8, maxWind: 3 },
-  sim: { dt: 1 / 120, substepTarget: 0.5, maxSubsteps: 8 },
+  sim: { dt: 1 / 120, substepTarget: 0.5, maxSubsteps: 64 },
   rules: {
     turnDistance: 500,
     /** リタイアしたフライトの距離を自己記録に含めるか */
@@ -31,6 +31,8 @@ const VALUES = {
     wireCn: 1.1,
     axialCd: 0.2,
     groundMinHeight: 0.02,
+    /** 縦の回転を弱めるモーメント係数の傾き（薄翼理論の π/8）。cm = −pitchDamping·c·q/V */
+    pitchDamping: Math.PI / 8,
   },
   launch: {
     height: 10,
@@ -55,9 +57,12 @@ const VALUES = {
     },
     shiftMax: { prone: xy(0.12, 0.15), sit: xy(0.08, 0.08), legsDown: xy(0.15, 0.18) },
     shiftRate: 0.15,
-    /** 体重移動に伴う手足の抵抗面積（縦、左右） */
+    /** 上下の体重移動に伴う手足の抵抗面積 */
     limbCdA: 0.04,
-    limbCdASide: 0.1,
+    /** 左右では、曲がる側の腕と脚を横へいっぱいに開く。腕 0.6×0.1、脚 0.85×0.14 m²（box）に抵抗係数 1.1 を掛けた値 */
+    limbCdASide: 0.2,
+    /** 開いた手足の中心の、体の中心からの左右の距離 */
+    limbReach: 0.5,
     cda: {
       prone: { head: cda(0.03, 0.04, 0.04), torso: cda(0.05, 0.45, 0.25), arm: cda(0.015, 0.06, 0.05), leg: cda(0.02, 0.16, 0.14) },
       sit: { head: cda(0.03, 0.04, 0.04), torso: cda(0.1, 0.15, 0.2), arm: cda(0.02, 0.04, 0.05), leg: cda(0.02, 0.12, 0.12) },
@@ -91,6 +96,10 @@ const VALUES = {
   },
   limits: { neck: 470, spine: 4700, shoulder: 220, hip: 300 },
   loadLag: 0.1,
+  /** 翼のしなり。maxRatio は、たわみの上限（片側の長さに対する比） */
+  flex: { lag: 0.15, maxRatio: 0.35 },
+  /** 補強ワイヤーを翼端に付けたときに増える剛性の割合 */
+  braceGain: 0.8,
   parts: {
     pedalMass: 2, propMass: 0.18, wheelMass: 0.3, wheelMassPerR: 2, floatDensity: 30,
     controlMass: 0.1, controlDensity: 0.3, wireDensity: 7800,

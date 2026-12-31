@@ -18,8 +18,8 @@ export interface AppContext {
   /** 自動テストが次の発進に使う指定 */
   testOptions: Pick<SimOptions, 'wind' | 'tuning' | 'effects'>;
   timeScale: number;
-  /** 操作の説明を出したか */
-  helped: boolean;
+  /** すでに出した操作の説明。操作の方法が違う機体では、改めて出す */
+  helped: Set<string>;
   goHome(): void;
   goLaunch(): void;
   goFlight(): void;
