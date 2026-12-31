@@ -16,3 +16,7 @@ test('core は three と、描画や画面の処理を読み込まない', () =>
     }
   }
 });
+
+test('display の指定がある要素も、hidden なら消える（B-12）', () => {
+  expect(readFileSync('src/ui/style.css', 'utf8')).toMatch(/^\[hidden\] \{ display: none !important; \}$/m);
+});

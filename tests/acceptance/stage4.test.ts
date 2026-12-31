@@ -3,21 +3,22 @@ import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
 import { buildCraft, designSummary } from '../../src/core/design/build';
 import { MATERIALS } from '../../src/core/design/catalog';
-import { addPart, partOf } from '../../src/core/design/edit';
+import { addPart, disconnectControl, partOf, removePart, suggestGains, updatePart, wiresTo } from '../../src/core/design/edit';
 import { SAMPLES, SAMPLE_ARM, SAMPLE_BODY, SAMPLE_GLIDER, SAMPLE_PROP } from '../../src/core/design/samples';
 import type {
-  AirfoilId, Attach, Design, FloatPart, FramePart, InstrumentKind, InstrumentPart, LaunchMethod, MaterialId, Part, Posture, Segment, TransmissionPart, WheelPart,
+  AirfoilId, Attach, ControlPart, Design, FloatPart, FramePart, InstrumentKind, InstrumentPart, LaunchMethod, MaterialId, Part, Posture, Segment, TransmissionPart, WheelPart,
   WingPart, WirePart,
 } from '../../src/core/design/types';
 import { validateDesign } from '../../src/core/design/validate';
 import { instrumentLegibility, instrumentValues, readableInstruments, yawStringDirection } from '../../src/core/instruments';
-import { DEG, IDENTITY, type Vec3, add, dot, length, lerpVec, rotate, rotateInv, sub, vec } from '../../src/core/math';
+import { DEG, IDENTITY, type Vec3, add, attitudeDeg, dot, length, lerpVec, rotate, rotateInv, sub, vec } from '../../src/core/math';
 import { type Flow, computeAero } from '../../src/core/physics/aero';
 import { FLIGHT_POSE, type PoseState, poseCraft } from '../../src/core/physics/pose';
 import { type SimOptions, createSimulation, levelStart } from '../../src/core/physics/sim';
 import { TUNING } from '../../src/core/tuning';
 import { pilotCamera, projectPoint } from '../../src/core/view';
 import { CraftMesh } from '../../src/render/craftMesh';
+import { gainText } from '../../src/ui/editor/tabs';
 import { edit, flight, run, speedOf } from '../unit/helpers';
 import { randomDesign } from '../unit/randomDesigns';
 
@@ -185,6 +186,50 @@ test('AC-4-11 ワイヤーを加えると、重量と空気抵抗が増える。
     const least = (diameter: number) => 0.5 * 0.5 * 1.2 * 9 ** 2 * Math.hypot(2, 0.6) * diameter;
     expect(drag(thin) - drag(SAMPLE_GLIDER)).toBeGreaterThan(least(0.001));
     expect(drag(thick) - drag(thin)).toBeGreaterThan(least(0.002));
+  }
+});
+
+test('AC-4-11 逆さの尾翼と、主翼の全幅の舵でも、つなぎ方の言葉が、発進して操作した結果と合う（B-14）', () => {
+  const upsideDown = (id: string) => edit(SAMPLE_GLIDER, (_, p) => { p<WingPart>(id).rotationDeg.z = 180; });
+  // 主翼に舵を加え、右の 1 枚だけを残して、両側の全幅に広げる。エレベーターは動かさない
+  const added = disconnectControl(addPart(SAMPLE_GLIDER, 'control', 'wing')!.design, 'elevator');
+  const [flap, other] = added.parts.filter((p) => p.type === 'control' && p.hostId === 'wing');
+  const fullSpan = updatePart(removePart(added, other!.id), flap!.id, { side: 'both', from: 0, to: 1 } as Partial<ControlPart>);
+  // 期待する後ろの縁の向きは、機首を上げる、または右へ曲げるのに要る空気力の向きから決めた
+  for (const [name, base, id, key, words] of [
+    ['逆さの水平尾翼', upsideDown('htail'), 'elevator', 'pitch', ['上へ', '機首が上がる', '機首が下がる']],
+    ['下向きの垂直尾翼', upsideDown('vtail'), 'rudder', 'turn', ['右へ', '右へ曲がる', '左へ曲がる']],
+    ['主翼の全幅の舵', fullSpan, flap!.id, 'pitch', ['下へ', '機首が上がる', '機首が下がる']],
+  ] as const) {
+    expect(validateDesign(base).ok, name).toBe(true);
+    const gainKey = key === 'pitch' ? 'pitchGain' : 'turnGain';
+    const best = suggestGains(base, partOf(base, id) as ControlPart);
+    for (const sign of [1, -1] as const) {
+      const gain = best[gainKey] * sign;
+      const d = updatePart(base, wiresTo(base, id)[0]!.id, { pitchGain: 0, turnGain: 0, [gainKey]: gain } as Partial<WirePart>);
+      const text = gainText(d, id, gainKey, gain);
+      expect(text, name).toContain(sign > 0 ? words[1] : words[2]);
+      expect(text.includes('操作と逆'), name).toBe(sign < 0);
+      if (sign > 0) expect(text, name).toContain(`後ろの縁が${words[0]}`);
+      for (const method of METHODS) {
+        // 離れて 1 秒後から 1 秒間操作し、無操作と比べる
+        const after = (v: number) => {
+          const sim = createSimulation(d, method, { wind: vec() });
+          let flown = 0;
+          while (!sim.result && flown < 240) {
+            const flying = sim.state.phase === 'flight';
+            const on = flying && flown >= 120 ? v : 0;
+            sim.step({ pitch: 0, turn: 0, [key]: on, taps: 0 });
+            if (flying) flown++;
+          }
+          expect(sim.result, `${name} ${method}`).toBeNull();
+          return attitudeDeg(sim.state.q);
+        };
+        const [on, off] = [after(1), after(0)];
+        const change = key === 'pitch' ? on.pitch - off.pitch : off.yaw - on.yaw;
+        expect(change * sign, `${name} ${method}`).toBeGreaterThan(1);
+      }
+    }
   }
 });
 

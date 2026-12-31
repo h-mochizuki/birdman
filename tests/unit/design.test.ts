@@ -5,19 +5,21 @@ import { AppStorage, MAX_DESIGNS } from '../../src/app/storage';
 import { analyzeBalance, designAdvice } from '../../src/core/design/advice';
 import { buildCraft, designSummary } from '../../src/core/design/build';
 import { LIMITS } from '../../src/core/design/catalog';
+import { controlEffect } from '../../src/core/design/controlEffect';
 import {
   addDrive, addPart, attachPoints, changePosture, connectControl, copyDesign, disconnectControl, emptyDesign, mirrorPart, partOf, placeAt, removePart, removedWith,
-  updatePart, wiresTo,
+  suggestGains, updatePart, wiresTo,
 } from '../../src/core/design/edit';
 import { SAMPLES, SAMPLE_BODY, SAMPLE_GLIDER, SAMPLE_PROP } from '../../src/core/design/samples';
 import type { ControlPart, Design, InstrumentKind, InstrumentPart, LaunchMethod, Part, Posture, TransmissionPart, WheelPart, WingPart } from '../../src/core/design/types';
 import { validateDesign } from '../../src/core/design/validate';
 import { instrumentLegibility, instrumentText, instrumentValues, readableInstruments, yawStringDirection } from '../../src/core/instruments';
-import { DEG, quatFromAxisAngle, vec } from '../../src/core/math';
+import { DEG, attitudeDeg, quatFromAxisAngle, vec } from '../../src/core/math';
 import { hiddenShares } from '../../src/core/occlusion';
 import { eyePosition } from '../../src/core/physics/pilot';
 import { type SimOptions, createSimulation, levelStart } from '../../src/core/physics/sim';
 import { EditorState } from '../../src/ui/editor/state';
+import { gainText } from '../../src/ui/editor/tabs';
 import { edit, flight, run } from './helpers';
 
 const grow = (d: Design, type: Part['type'], host: string | null = null): Design => addPart(d, type, host)!.design;
@@ -390,6 +392,29 @@ describe('機体の保存', () => {
     expect(() => none.put(draft('a', 'x'))).not.toThrow();
     expect(new DraftStore(null).list()).toEqual([]);
   });
+  test('下書きは、自分のタブで変えたときだけ消す（B-13）', () => {
+    const drafts = new DraftStore(store());
+    const open = () => {
+      const state = new EditorState(mine('a'), true);
+      return { state, draft: drafts.own(state, () => false) };
+    };
+    const [editing, idle] = [open(), open()];
+    editing.state.change({ ...mine('a'), name: '編集中' });
+    editing.draft.keep();
+    // 変えていないタブが、戻っても、そのまま保存しても残る
+    idle.draft.drop();
+    idle.state.markSaved();
+    idle.draft.keep();
+    expect(drafts.find('a')!.design.name).toBe('編集中');
+    // 視界の確認から戻って画面を作り直しても、自分の下書きのまま
+    drafts.own(editing.state, () => false).drop();
+    expect(drafts.find('a')).toBeNull();
+    // 元に戻して変更がなくなれば消える
+    editing.draft.keep();
+    editing.state.undo();
+    editing.draft.keep();
+    expect(drafts.find('a')).toBeNull();
+  });
   test('保存できないときは、stored が false になり、知らせる', () => {
     const s = new AppStorage({ getItem: () => null, setItem: () => { throw new Error('容量がない'); } });
     expect(s.putDesign(mine('a'))).toEqual({ stored: false });
@@ -400,5 +425,60 @@ describe('機体の保存', () => {
     expect(validateDesign(c).ok).toBe(true);
     expect((partOf(c, 'elevator') as ControlPart).hostId).toBe('htail');
     expect(SAMPLE_GLIDER.name).toBe('はじめの滑空機');
+  });
+});
+
+describe('舵のつなぎ方の向き（B-14）', () => {
+  const turned = (id: string): Design => edit(SAMPLE_GLIDER, (_, p) => { p<WingPart>(id).rotationDeg.z = 180; });
+  /** 主翼の幅いっぱいに、両側の舵を 1 枚付ける。ほかの舵は動かさない */
+  const flap = (chordRatio: number): Design => edit(SAMPLE_GLIDER, (c) => {
+    const added = grow(disconnectControl(SAMPLE_GLIDER, 'elevator'), 'control', 'wing');
+    c.parts = removePart(added, 'control-2').parts;
+    Object.assign(c.parts.find((p) => p.id === 'control-1')!, { side: 'both', from: 0, to: 1, chordRatio });
+  });
+  const front = edit(SAMPLE_GLIDER, (_, p) => {
+    p<WingPart>('vtail').position.z = -3;
+    p<ControlPart>('rudder').position.z = -2.7;
+  });
+  const recommended = (d: Design, id: string): Design =>
+    updatePart(d, wiresTo(d, id)[0]!.id, suggestGains(d, partOf(d, id) as ControlPart) as Partial<Part>);
+  /** 1 秒間操作したときの、無操作との差（度）。機首上げと右が正 */
+  const response = (d: Design, key: 'pitch' | 'turn'): number => {
+    const after = (v: number) => {
+      const sim = createSimulation(d, 'push', { wind: vec(), start: levelStart(9, 100) });
+      return attitudeDeg(run(sim, 1, { pilot: () => ({ [key]: v }) }).q);
+    };
+    const [on, off] = [after(1), after(0)];
+    return key === 'pitch' ? on.pitch - off.pitch : off.yaw - on.yaw;
+  };
+
+  test.each<[string, Design, string, 'pitch' | 'turn', number, string]>([
+    ['滑空機のエレベーター', SAMPLE_GLIDER, 'elevator', 'pitch', -1, '上へ 10 度動く。機首が上がる'],
+    ['滑空機のラダー', SAMPLE_GLIDER, 'rudder', 'turn', -1, '右へ 15 度動く。右へ曲がる'],
+    ['プロペラ機のエレベーター', SAMPLE_PROP, 'elevator', 'pitch', -1, '上へ 10 度動く。機首が上がる'],
+    ['プロペラ機のラダー', SAMPLE_PROP, 'rudder', 'turn', -1, '右へ 15 度動く。右へ曲がる'],
+    ['逆さの水平尾翼', turned('htail'), 'elevator', 'pitch', 1, '上へ 10 度動く。機首が上がる'],
+    ['下向きの垂直尾翼', turned('vtail'), 'rudder', 'turn', 1, '右へ 15 度動く。右へ曲がる'],
+    ['主翼の全幅の舵', flap(0.25), 'control-1', 'pitch', 1, '下へ 12 度動く。機首が上がる'],
+    ['主翼の全幅の大きな舵', flap(0.5), 'control-1', 'pitch', 1, '下へ 12 度動く。機首が上がる'],
+    ['前に置いた垂直尾翼', front, 'rudder', 'turn', 1, '左へ 15 度動く。右へ曲がる'],
+  ])('%s: おすすめの係数と言葉が、飛ばした結果と合う', (_, base, id, key, gain, words) => {
+    const d = recommended(base, id);
+    const c = partOf(d, id) as ControlPart;
+    const name = key === 'pitch' ? 'pitchGain' : 'turnGain';
+    expect(suggestGains(d, c)).toEqual({ pitchGain: 0, turnGain: 0, [name]: gain });
+    expect(gainText(d, id, name, gain)).toContain(words);
+    expect(gainText(d, id, name, -gain)).toContain('操作と逆。注意');
+    expect(response(d, key)).toBeGreaterThan(1);
+  });
+  test('主翼の左右の舵は、これまでどおり、右が −1、左が +1', () => {
+    const d = grow(SAMPLE_GLIDER, 'control', 'wing');
+    expect(d.parts.filter((p) => p.type === 'control' && p.hostId === 'wing').map((p) => suggestGains(d, p as ControlPart)))
+      .toEqual([{ pitchGain: 0, turnGain: -1 }, { pitchGain: 0, turnGain: 1 }]);
+  });
+  test('横向きに付けた尾翼の舵は、実際に効く向きにつなぐ', () => {
+    const d = edit(SAMPLE_GLIDER, (_, p) => { p<WingPart>('htail').rotationDeg.z = 90; });
+    expect(controlEffect(d, partOf(d, 'elevator') as ControlPart)).toEqual({ pitch: 0, turn: 1 });
+    expect(response(recommended(d, 'elevator'), 'turn')).toBeGreaterThan(1);
   });
 });

@@ -31,6 +31,26 @@ export class DraftStore {
     const items = this.list();
     if (items.some((d) => d.design.id === id)) this.write(items.filter((d) => d.design.id !== id));
   }
+  /**
+   * 1 つの編集画面が書いた下書きだけを扱う。同じ機体を別のタブで編集していても、変えていない側からは消さない。
+   * 編集画面を作り直したときは、変更があれば自分の下書きとみなす
+   */
+  own(state: { readonly design: Design; readonly base: Design; readonly dirty: boolean }, guided: () => boolean): { keep(): void; drop(): void } {
+    let mine = state.dirty;
+    const drop = (): void => {
+      if (mine) this.remove(state.design.id);
+      mine = false;
+    };
+    return {
+      /** 保存していない変更がある間だけ残す */
+      keep: () => {
+        if (!state.dirty) { drop(); return; }
+        this.put({ design: state.design, base: state.base, guided: guided() });
+        mine = true;
+      },
+      drop,
+    };
+  }
   private write(items: Draft[]): void {
     try { this.store?.setItem(KEY, JSON.stringify({ schema: 1, items })); } catch { /* 残せない端末では、下書きなしで続ける */ }
   }

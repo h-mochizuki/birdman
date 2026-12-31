@@ -5,9 +5,10 @@
 - [要件定義書](docs/requirements.md)
 - [設計書](docs/design.md)
 - [受け入れ基準](docs/acceptance.md)
+- [作業のまとめ](docs/reports/summary.md)
 - [開発の進め方（エージェント連携）](docs/dev/README.md)
 
-現在は開発段階 0〜7 を順に実装しています。
+開発段階 0〜7 を実装済みです。実機のスマホと低スペック PC での動作は、まだ確かめていません。
 
 ## 動かし方
 

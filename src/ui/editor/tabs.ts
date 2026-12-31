@@ -4,6 +4,7 @@ import { designAdvice } from '../../core/design/advice';
 import {
   addDrive, addPart, canAdd, changePosture, connectControl, disconnectControl, isWing, partOf, suggestGains, updatePart, wiresTo,
 } from '../../core/design/edit';
+import { controlEffect, edgeDirection } from '../../core/design/controlEffect';
 import { PART_NAMES, POSTURE_NAMES } from '../../core/design/names';
 import { MATERIALS } from '../../core/design/catalog';
 import type { ControlPart, Design, Part, Posture } from '../../core/design/types';
@@ -111,24 +112,25 @@ const effectText = (ed: Editor, id: string): string => {
   const wires = wiresTo(design, id);
   if (wires.length === 0) return 'つながっていないので、動きません。';
   if (c.maxDeg === 0) return '「最大の角度」が 0 度なので、動きません。';
-  const best = suggestGains(design, c);
+  const best = controlEffect(design, c);
   const sum = { pitch: wires.reduce((s, w) => s + w.pitchGain, 0), turn: wires.reduce((s, w) => s + w.turnGain, 0) };
   const text = (name: string, now: number, good: number): string | null => {
     if (now === 0) return null;
     if (good === 0) return `${name}の操作でも動く`;
     return Math.sign(now) === Math.sign(good) ? `${name}の操作で動く` : `${name}の操作で、逆向きに動く（注意）`;
   };
-  return [text('上下', sum.pitch, best.pitchGain), text('左右', sum.turn, best.turnGain)].filter(Boolean).join('。') || 'つながっているが、どの操作でも動かない';
+  return [text('上下', sum.pitch, best.pitch), text('左右', sum.turn, best.turn)].filter(Boolean).join('。') || 'つながっているが、どの操作でも動かない';
 };
 /** 係数を、操作したときに起きることの言葉で表す */
-const gainText = (design: Design, id: string, key: 'pitchGain' | 'turnGain', v: number): string => {
+export const gainText = (design: Design, id: string, key: 'pitchGain' | 'turnGain', v: number): string => {
   const c = partOf(design, id) as ControlPart;
   const deg = Number((Math.min(1, Math.abs(v)) * c.maxDeg).toFixed(1));
   const input = key === 'pitchGain' ? '機首上げ' : '右';
   if (v === 0 || deg === 0) return `${input}の操作では動かない`;
-  const upright = partOf(design, c.hostId)?.type === 'vTail';
-  const edge = upright ? (v < 0 ? '右へ' : '左へ') : v < 0 ? '上へ' : '下へ';
-  const good = suggestGains(design, c)[key];
+  const down = edgeDirection(design, c);
+  const edge = `${v > 0 ? down : ({ 上: '下', 下: '上', 左: '右', 右: '左' } as const)[down]}へ`;
+  const e = controlEffect(design, c);
+  const good = key === 'pitchGain' ? e.pitch : e.turn;
   const right = Math.sign(v) === Math.sign(good);
   const result = good === 0 ? '' : key === 'pitchGain' ? `。機首が${right ? '上' : '下'}がる` : `。${right ? '右' : '左'}へ曲がる`;
   return `${input}の操作で、舵の後ろの縁が${edge} ${deg} 度動く${result}${good !== 0 && !right ? '（操作と逆。注意）' : ''}`;

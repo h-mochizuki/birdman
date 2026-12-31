@@ -70,14 +70,10 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
   const cgState = el('em', { testid: 'summary-cg-note' });
   const wing = el('b', { testid: 'summary-area' });
   const body = el('div', { class: 'editor-body', testid: 'editor-body' });
-  const undo = button('元に戻す', 'undo', () => { state.undo(); keepDraft(); show(); ed.render(); });
+  const undo = button('元に戻す', 'undo', () => { state.undo(); draft.keep(); show(); ed.render(); });
   const tabs = TABS.map((t) => ({ t, node: button(t.name, `tab-${t.id}`, () => ed.openTab(t.id)) }));
 
-  /** 保存していない変更がある間だけ、下書きを端末に残す */
-  const keepDraft = (): void => {
-    if (state.dirty) ctx.drafts.put({ design: state.design, base: state.base, guided: !ctx.isDerived(state.design.id) });
-    else ctx.drafts.remove(state.design.id);
-  };
+  const draft = ctx.drafts.own(state, () => !ctx.isDerived(state.design.id));
   const save = (): boolean => {
     const r = validateDesign(state.design);
     if (!r.ok) { ed.say(`保存できません。${r.errors[0]}`); return false; }
@@ -85,11 +81,11 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
     ed.say(done.text);
     if (!done.ok) return false;
     state.markSaved();
-    keepDraft();
+    draft.keep();
     ctx.design = state.design;
     return true;
   };
-  const leave = (): void => { ctx.drafts.remove(state.design.id); ctx.editor = null; ctx.goHome(); };
+  const leave = (): void => { draft.drop(); ctx.editor = null; ctx.goHome(); };
   const back = (): void => {
     if (!state.dirty) { leave(); return; }
     askDialog(element, '保存していない変更があります', [], [
@@ -133,7 +129,7 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
     change: (next, key = '') => {
       const { selected } = state;
       state.change(next, key, performance.now());
-      keepDraft();
+      draft.keep();
       show();
       // 開いていたパーツが消えたら、その欄は更新できないため、一覧に戻す
       if (state.selected !== selected) ed.render();

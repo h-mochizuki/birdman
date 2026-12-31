@@ -13,6 +13,8 @@
   font: 16px/1.5 system-ui, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
 }
 * { box-sizing: border-box; margin: 0; }
+/* display の指定がある要素でも、hidden なら必ず消す */
+[hidden] { display: none !important; }
 html, body {
   position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; background: #cfe2ec;
   -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;

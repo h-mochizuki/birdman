@@ -6,6 +6,7 @@ import { armMount, eyePosition, segmentShape } from '../physics/pilot';
 import { TUNING } from '../tuning';
 import { type WingHalf, buildCraft, chordAt, designSummary, wingHalves } from './build';
 import { LIMITS } from './catalog';
+import { controlEffect } from './controlEffect';
 import { INSTRUMENT_NAMES, PART_NAMES } from './names';
 import type {
   Attach, ControlPart, Design, FramePart, InstrumentPart, Part, Posture, Segment, Side, WingPart, WirePart,
@@ -194,8 +195,10 @@ const frameEnd = (d: Design, dir: 1 | -1): { attach: Attach; position: Vec3 } | 
   return best;
 };
 
-/** 舵を動かす係数の標準値（9.2） */
+/** 舵を動かす係数の標準値（9.2）。空気力で決め、効かない舵だけは位置から決める */
 export function suggestGains(design: Design, c: ControlPart): { pitchGain: number; turnGain: number } {
+  const e = controlEffect(design, c);
+  if (e.pitch !== 0 || e.turn !== 0) return { pitchGain: e.pitch, turnGain: e.turn };
   const host = partOf(design, c.hostId);
   const sign = c.position.z >= designSummary(design).cg.z ? -1 : 1;
   if (host?.type === 'vTail') return { pitchGain: 0, turnGain: sign };

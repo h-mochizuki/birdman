@@ -45,4 +45,4 @@ birdman を、まとめ役と 4 つの担当エージェントで開発するた
 - 実行時: `three`
 - 開発時: `typescript`、`vite`、`vitest`、`@playwright/test`、`@types/three`、`@types/node`
 
-これ以外が必要なときは、質問として起票する。
+これ以外が必要なときは、質問として起票する。一時的なスクリプトでも、`npx` などで一覧にないパッケージを取得しない（使う場合は `npx --no-install` とする）。
