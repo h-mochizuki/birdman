@@ -34,6 +34,8 @@ export interface PosedCraft {
   props: CraftModel['props'];
   wings: WingInfo[];
   mass: MassProperties;
+  /** 曲げの根元（CraftModel.supports の順） */
+  roots: { pos: Vec3; aft: Vec3; normal: Vec3 }[];
 }
 export interface SegmentTransform {
   point(p: Vec3): Vec3;
@@ -81,7 +83,7 @@ const poseFlexible = (
   const contacts: ContactPoint[] = [];
   for (const c of model.contacts) {
     const tip = tipOf(c.flex);
-    const pos = tip === 0 ? c.pos : addScaled(c.pos, model.flexes[c.flex!]!.normal, tip);
+    const pos = tip === 0 ? c.pos : addScaled(c.pos, model.flexes[c.flex!]!.normal, tip * (c.eta ?? 1) ** 2);
     contacts.push({ ...c, pos: c.segment ? tf[c.segment].point(pos) : pos });
   }
   const sections = model.sections.map((rigid): PosedSection => {
@@ -159,9 +161,14 @@ export function poseCraft(model: CraftModel, pose: PoseState = FLIGHT_POSE): Pos
     const t = tf[w.segment];
     return { ...w, root: t.point(w.root), normal: t.direction(w.normal), spanAxis: t.direction(w.spanAxis) };
   });
+  const roots = model.supports.map((s) => {
+    if (!s.segment) return { pos: s.root, aft: s.aft, normal: s.normal };
+    const t = tf[s.segment];
+    return { pos: t.point(s.root), aft: t.direction(s.aft), normal: t.direction(s.normal) };
+  });
   const flexible = poseFlexible(model, pose, tf);
   return {
     model, sections: flexible.sections, drags, contacts: [...contacts, ...flexible.contacts], bodyContacts: contacts,
-    masses, props, wings, mass: massProperties(masses),
+    masses, props, wings, roots, mass: massProperties(masses),
   };
 }

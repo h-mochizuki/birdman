@@ -14,6 +14,9 @@ import type {
 
 export type BreakUnit = 'whole' | 'left' | 'right' | 'front' | 'rear';
 
+/** 壊れたパーツの記録。翼は left と right、フレームは根元の前後で分ける */
+export interface BreakEvent { time: number; partId: string; unit: BreakUnit }
+
 /** どのパーツの、どの部分で、どの部位に付くか */
 export interface Owner { partId: string | null; unit: BreakUnit; segment: Segment | null }
 
@@ -33,6 +36,23 @@ export interface WingSection extends Owner {
 /** しなる翼の片側。length は長さ、stiffness は翼端のたわみの比が 1 になる曲げモーメント N·m */
 export interface FlexHalf {
   partId: string; side: 'left' | 'right'; span: Vec3; normal: Vec3; length: number; stiffness: number; kgm2: number;
+  /** 補強ワイヤーがないときの stiffness */
+  bareStiffness: number;
+}
+/** 翼に付いた補強ワイヤー。eta は取付点の翼幅の位置、sin はワイヤーと翼の角度の正弦 */
+export interface BraceInfo { wireId: string; eta: number; sin: number; strength: number }
+/** 曲げの負荷を受けて壊れる、翼の片側またはフレームの片側（11.2） */
+export interface Support {
+  kind: 'wing' | 'frame'; partId: string; unit: BreakUnit; segment: Segment | null;
+  /** 曲げの根元と、翼の後ろ向きと法線（フレームでは使わない） */
+  root: Vec3; aft: Vec3; normal: Vec3;
+  /** 根元からの長さ */
+  length: number;
+  /** 補強がないときの限界 N·m */
+  strength: number;
+  braces: BraceInfo[];
+  /** 負荷をかける要素の番号（CraftModel の sections、drags、masses）と、プロペラの ID */
+  sections: number[]; drags: number[]; masses: number[]; props: string[];
 }
 export interface WingInfo {
   partId: string; type: WingPart['type']; segment: Segment | null;
@@ -44,7 +64,7 @@ export interface WingInfo {
   foil: Airfoil;
 }
 export interface DragElement extends Owner { pos: Vec3; axes: [Vec3, Vec3, Vec3]; cda: Vec3 }
-export interface ContactPoint extends Owner { pos: Vec3; flex?: number }
+export interface ContactPoint extends Owner { pos: Vec3; flex?: number; eta?: number }
 export interface BodySegment {
   segment: Segment; mass: number; box: { w: number; t: number; l: number }; armOut: boolean;
   flight: { center: Vec3; axis: Vec3; cda: Vec3 };
@@ -52,9 +72,10 @@ export interface BodySegment {
 }
 export interface ControlInfo {
   part: ControlPart; area: number;
-  /** つながっているワイヤーの係数の合計 */
-  pitchGain: number; turnGain: number;
-  wireIds: string[];
+  /** 舵の翼弦の平均 */
+  chord: number;
+  /** つながっているワイヤーと、その係数 */
+  wires: { id: string; pitchGain: number; turnGain: number; strength: number }[];
 }
 export interface DriveInfo {
   pedal: PedalPart; transmission: TransmissionPart; prop: PropellerPart;
@@ -68,6 +89,7 @@ export interface CraftModel {
   wings: WingInfo[];
   sections: WingSection[];
   flexes: FlexHalf[];
+  supports: Support[];
   drags: DragElement[];
   contacts: ContactPoint[];
   controls: ControlInfo[];
@@ -78,8 +100,14 @@ export interface CraftModel {
   canFlap: boolean;
   /** 発進台の面の、基準点からの高さ（負の値） */
   deckY: number;
+  /** 発進台に接する車輪 */
+  deckWheels: string[];
   /** パーツだけの重量 */
   partsMass: number;
+  /** 壊れるか外れるかして、働かなくなったパーツ */
+  lost: ReadonlySet<string>;
+  /** lost のうち、機体から離れたパーツ */
+  gone: ReadonlySet<string>;
 }
 
 /** 翼の片側。描画とも共有する */
@@ -132,6 +160,7 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
   const wings: WingInfo[] = [];
   const sections: WingSection[] = [];
   const flexes: FlexHalf[] = [];
+  const supports: Support[] = [];
   const drags: DragElement[] = [];
   const contacts: ContactPoint[] = [];
   const props: CraftModel['props'] = [];
@@ -164,11 +193,17 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
       const owner = { partId: w.id, unit: half.unit, segment };
       const dy = half.length / n;
       let flex = -1;
+      const braces = bracesOf(design, w, half, tuning);
+      supports.push({
+        kind: 'wing', partId: w.id, unit: half.unit, segment, root: w.position, aft: half.aft, normal: half.normal, length: half.length,
+        strength: mat.wingStrength * w.spar * w.chord ** 2, braces, sections: [], drags: [], masses: [], props: [],
+      });
       if (half.unit !== 'whole') {
         flex = flexes.length;
+        const bareStiffness = mat.wingStiffness * w.spar * w.chord ** 2;
         flexes.push({
+          bareStiffness, stiffness: bareStiffness * braceFactor(braces, tuning),
           partId: w.id, side: half.unit === 'left' ? 'left' : 'right', span: half.span, normal: half.normal, length: half.length, kgm2,
-          stiffness: mat.wingStiffness * w.spar * w.chord ** 2 * braceFactor(design, w, half, tuning),
         });
       }
       for (let i = 0; i < n; i++) {
@@ -185,12 +220,12 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
         sections.push({ ...owner, wing: wingIndex, pos, a: half.aft, n: half.normal, chord, dy, area: dS, eta, controls: cs, flex });
         const m = dS * kgm2;
         masses.push({
-          ...owner, mass: m, pos: addScaled(pos, half.aft, 0.15 * chord),
+          ...owner, eta, mass: m, pos: addScaled(pos, half.aft, 0.15 * chord),
           inertia: inertiaFromAxes(half.span, half.aft, half.normal,
             (m * chord * chord) / 12, (m * dy * dy) / 12, (m * (chord * chord + dy * dy)) / 12),
         });
       }
-      contacts.push({ ...owner, pos: addScaled(w.position, half.span, half.length), flex });
+      contacts.push({ ...owner, pos: addScaled(w.position, half.span, half.length), flex, eta: 1 });
       for (const c of controls) {
         if (!controlCovers(c.side, half.unit)) continue;
         const mid = (c.from + c.to) / 2;
@@ -198,7 +233,7 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
         const cArea = (c.to - c.from) * half.length * chord * c.chordRatio;
         const share = c.side === 'both' && both ? 0.5 : 1;
         masses.push({
-          partId: c.id, unit: half.unit, segment,
+          partId: c.id, unit: half.unit, segment, eta: mid,
           mass: T.controlMass * share + cArea * mat.wingDensity * T.controlDensity,
           pos: addScaled(addScaled(w.position, half.span, mid * half.length), half.aft, (0.75 - c.chordRatio / 2) * chord),
           inertia: null,
@@ -223,11 +258,18 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
     const len = length(sub(f.end, f.position));
     const perM = tuning.materials[f.material].frameDensity * (f.diameter / 0.08);
     const root = frameRoot(f);
-    const startUnit: BreakUnit = f.position.z <= f.end.z ? 'front' : 'rear';
-    const endUnit: BreakUnit = startUnit === 'front' ? 'rear' : 'front';
+    const [startUnit, endUnit] = frameUnits(f);
     const mid = lerpVec(f.position, f.end, root);
     addRod({ partId: f.id, unit: startUnit, segment }, f.position, mid, f.diameter, perM * len * root, tuning.aero.frameCn);
     addRod({ partId: f.id, unit: endUnit, segment }, mid, f.end, f.diameter, perM * len * (1 - root), tuning.aero.frameCn);
+    const strength = tuning.materials[f.material].frameStrength * (f.diameter / 0.08) ** 2;
+    for (const [unit, share] of [[startUnit, root], [endUnit, 1 - root]] as const) {
+      if (share * len < 1e-6) continue;
+      supports.push({
+        kind: 'frame', partId: f.id, unit, segment, root: mid, aft: vec(), normal: vec(), length: share * len,
+        strength, braces: [], sections: [], drags: [], masses: [], props: [],
+      });
+    }
     contacts.push({ partId: f.id, unit: startUnit, segment, pos: f.position }, { partId: f.id, unit: endUnit, segment, pos: f.end });
   };
 
@@ -313,18 +355,17 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
 
   const hasPedal = design.parts.some((p) => p.type === 'pedal');
   const wires = design.parts.filter((p): p is WirePart => p.type === 'wire' && p.use === 'control');
-  return {
-    design, tuning, posture: design.pilot.posture, body, masses, wings, sections, flexes, drags, contacts,
+  return assignLoads({
+    design, tuning, posture: design.pilot.posture, body, masses, wings, sections, flexes, supports, drags, contacts,
     controls: design.parts.filter((p): p is ControlPart => p.type === 'control').map((part) => {
       const mine = wires.filter((w) => w.targetId === part.id);
       const host = byId.get(part.hostId) as WingPart | undefined;
       const halves = host && host.type !== 'vTail' && host.side === 'both' && part.side === 'both' ? 2 : 1;
       const len = host ? (host.type !== 'vTail' && host.side === 'both' ? host.span / 2 : host.span) : 0;
+      const chord = host ? chordAt(host, (part.from + part.to) / 2) * part.chordRatio : 0;
       return {
-        part, area: host ? (part.to - part.from) * len * halves * chordAt(host, (part.from + part.to) / 2) * part.chordRatio : 0,
-        pitchGain: mine.reduce((s, w) => s + w.pitchGain, 0),
-        turnGain: mine.reduce((s, w) => s + w.turnGain, 0),
-        wireIds: mine.map((w) => w.id),
+        part, chord, area: (part.to - part.from) * len * halves * chord,
+        wires: mine.map((w) => ({ id: w.id, pitchGain: w.pitchGain, turnGain: w.turnGain, strength: wireStrength(w.diameter, tuning) })),
       };
     }),
     hasPedal, drive, props,
@@ -333,15 +374,75 @@ export function buildCraft(design: Design, tuning: Tuning = TUNING): CraftModel 
       return s === null || s === 'head' || s === 'torso';
     }),
     deckY,
+    deckWheels: design.parts.flatMap((p) =>
+      (p.type === 'wheel' && p.position.y - p.radius <= deckY + tuning.launch.wheelReach ? [p.id] : [])),
     partsMass: masses.reduce((s, m) => s + m.mass, 0),
-  };
+    lost: new Set(),
+    gone: new Set(),
+  });
 }
 
-/** 補強ワイヤーによる剛性の倍率。片側に複数あれば、最も外側のものだけを使う */
-const braceFactor = (design: Design, w: WingPart, half: WingHalf, tuning: Tuning): number => {
-  const at = design.parts.map((p) => (p.type === 'wire' && p.use === 'brace' && p.targetId === w.id
-    ? dot(sub(p.end, w.position), half.span) / half.length : 0));
-  return 1 + tuning.braceGain * Math.min(1, Math.max(0, ...at));
+const wireStrength = (diameter: number, tuning: Tuning): number => (tuning.damage.wireStress * Math.PI * diameter ** 2) / 4;
+const bracesOf = (design: Design, w: WingPart, half: WingHalf, tuning: Tuning): BraceInfo[] => design.parts.flatMap((p) => {
+  if (p.type !== 'wire' || p.use !== 'brace' || p.targetId !== w.id) return [];
+  const eta = dot(sub(p.end, w.position), half.span) / half.length;
+  if (eta <= 0) return [];
+  const cos = dot(normalize(sub(p.end, p.position)), half.span);
+  return [{ wireId: p.id, eta: Math.min(1, eta), sin: Math.sqrt(Math.max(0, 1 - cos * cos)), strength: wireStrength(p.diameter, tuning) }];
+});
+/** 補強ワイヤーによる強度と剛性の倍率。片側に複数あれば、最も外側のものだけを使う */
+export const braceFactor = (braces: readonly BraceInfo[], tuning: Tuning): number =>
+  1 + tuning.braceGain * Math.max(0, ...braces.map((b) => b.eta));
+
+/** フレームの position の側と end の側が、前後のどちらにあたるか */
+export const frameUnits = (f: FramePart): ['front' | 'rear', 'front' | 'rear'] =>
+  (f.position.z <= f.end.z ? ['front', 'rear'] : ['rear', 'front']);
+
+/** 親のパーツのどちら側に付いているかと、根元からの距離（フレームは m、翼は翼幅の割合）。中央なら null */
+export const sideOnParent = (child: Part, parent: Part): { unit: BreakUnit; reach: number } | null => {
+  if (parent.type === 'frame') {
+    const d = sub(parent.end, parent.position);
+    const len = length(d);
+    if (len < 1e-6) return null;
+    const reach = dot(sub(child.position, parent.position), d) / len - frameRoot(parent) * len;
+    if (Math.abs(reach) < 1e-6) return null;
+    return { unit: frameUnits(parent)[reach < 0 ? 0 : 1], reach: Math.abs(reach) };
+  }
+  if (parent.type !== 'wing' && parent.type !== 'hTail' && parent.type !== 'vTail') return null;
+  for (const h of wingHalves(parent)) {
+    const eta = dot(sub(child.position, parent.position), h.span) / h.length;
+    if (eta > 0.02) return { unit: h.unit, reach: eta };
+  }
+  return null;
+};
+
+/** 翼とフレームのそれぞれに、負荷をかける要素を割り当てる。付いたパーツの分は、親をたどって根元まで伝える */
+export const assignLoads = (model: CraftModel): CraftModel => {
+  const byId = new Map(model.design.parts.map((p) => [p.id, p]));
+  const supports = model.supports.map((s): Support => ({ ...s, sections: [], drags: [], masses: [], props: [] }));
+  const at = new Map(supports.map((s) => [`${s.partId}/${s.unit}`, s]));
+  const carriers = (partId: string | null, unit: BreakUnit): Support[] => {
+    const out: Support[] = [];
+    let p = partId === null ? undefined : byId.get(partId);
+    if (p?.type === 'control') p = byId.get(p.hostId);
+    if (!p) return out;
+    const own = at.get(`${p.id}/${unit}`);
+    if (own) out.push(own);
+    for (let i = 0; i <= byId.size && p.attach.kind === 'part'; i++) {
+      const parent = byId.get(p.attach.partId);
+      if (!parent) break;
+      const side = sideOnParent(p, parent);
+      const s = side && at.get(`${parent.id}/${side.unit}`);
+      if (s) out.push(s);
+      p = parent;
+    }
+    return out;
+  };
+  model.sections.forEach((e, i) => carriers(e.partId, e.unit).forEach((s) => s.sections.push(i)));
+  model.drags.forEach((e, i) => carriers(e.partId, e.unit).forEach((s) => s.drags.push(i)));
+  model.masses.forEach((e, i) => carriers(e.partId, e.unit).forEach((s) => s.masses.push(i)));
+  model.props.forEach((e) => carriers(e.partId, 'whole').forEach((s) => s.props.push(e.partId)));
+  return { ...model, supports };
 };
 
 /** フレーム上で、基準点に最も近い点の位置 0〜1 */

@@ -6,6 +6,8 @@ export interface MassElement {
   partId: string | null;
   unit: 'whole' | 'left' | 'right' | 'front' | 'rear';
   segment: Segment | null;
+  /** 翼の要素の、翼幅の位置 0〜1 */
+  eta?: number;
   mass: number;
   pos: Vec3;
   /** 要素自身の重心まわりの慣性。null は質点 */

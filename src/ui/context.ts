@@ -6,6 +6,7 @@ import type { BestRecord } from '../core/records';
 import type { FlightSession } from '../app/session';
 import type { AppStorage, Settings } from '../app/storage';
 import type { Stage } from '../render/scene';
+import type { EditorState } from './editor/state';
 
 export interface AppContext {
   readonly stage: Stage;
@@ -13,6 +14,10 @@ export interface AppContext {
   settings: Settings;
   best: BestRecord | null;
   design: Design;
+  /** 保存した機体。新しい順 */
+  designs: Design[];
+  /** 編集中の機体。飛んでから戻ったときや、視界の確認から戻ったときに続きを出す */
+  editor: EditorState | null;
   method: LaunchMethod;
   wind: Vec3;
   /** 自動テストが次の発進に使う指定 */
@@ -25,7 +30,16 @@ export interface AppContext {
   goFlight(): void;
   goResult(session: FlightSession): void;
   goSettings(): void;
+  /** サンプル機は写しを編集する。new は、まだ保存していない新しい機体 */
+  goEditor(design: Design, kind?: 'new' | 'empty'): void;
+  goViewCheck(): void;
+  /** ok は、この画面で使い続けられるか。端末に残せなかったときも ok で、text にその旨を入れる */
+  saveDesign(design: Design): { ok: boolean; text: string };
+  removeDesign(id: string): void;
+  /** ほかの機体を元にしたか、保存した機体か（一から作る案内を出さない） */
+  isDerived(id: string): boolean;
 }
+export const newDesignId = (): string => `design-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
 export const METHODS: readonly { id: LaunchMethod; name: string; note: string }[] = [
   { id: 'run', name: '自走', note: '自分の脚で走って飛び立つ。離陸はゆっくり' },

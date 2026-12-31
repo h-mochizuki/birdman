@@ -1,10 +1,13 @@
 // 機体の見た目。Design から形を作り、1 コマの状態を受けて動かす。性能の計算には何も返さない。
 import * as THREE from 'three';
-import { DEG, type Vec3, add, addScaled, dot, length, quatFromAxisAngle, smoothstep, sub, vec } from '../core/math';
-import { type CraftModel, type WingHalf, buildCraft, chordAt, rootSegment, wingHalves } from '../core/design/build';
+import { DEG, type Vec3, add, addScaled, dot, length, lerpVec, quatFromAxisAngle, rotate, smoothstep, sub, vec } from '../core/math';
+import { type BreakUnit, type CraftModel, type WingHalf, buildCraft, chordAt, frameRoot, frameUnits, rootSegment, wingHalves } from '../core/design/build';
+import { instrumentValues, readableInstruments } from '../core/instruments';
+import { applyDamage } from '../core/physics/loads';
 import type { ControlPart, Design, MaterialId, Part, Segment, WingPart } from '../core/design/types';
 import { segmentTransforms } from '../core/physics/pose';
 import type { CraftFrame } from '../core/view';
+import { InstrumentMesh } from './instrumentMesh';
 import { PilotMesh } from './pilotMesh';
 
 const WING_COLOR: Record<MaterialId, number> = {
@@ -77,6 +80,10 @@ const rod = (a: Vec3, b: Vec3, r: number, material: THREE.Material): THREE.Mesh 
   return m;
 };
 
+/** 壊れたときに隠す単位。owner は壊れるパーツ、eta は翼幅の位置、link は壊れると外れるだけの部品 */
+interface Tag { partId: string; owner: string; unit: BreakUnit; eta?: number; link?: boolean }
+/** 壊れて落ちていく部品。物理には影響しない */
+interface Falling { group: THREE.Group; from: THREE.Vector3; velocity: Vec3; start: number }
 /** しなりに合わせて動かす翼の一部と、翼に付いた補強ワイヤー */
 interface FlexPiece { partId: string; side: string; normal: Vec3; mesh: THREE.Mesh; base: Float32Array; tip: number }
 interface Brace { partId: string; side: string; normal: Vec3; mesh: THREE.Mesh; from: Vec3; to: Vec3; eta: number }
@@ -84,6 +91,8 @@ interface Hinge { controlId: string; group: THREE.Group; axis: THREE.Vector3 }
 
 export class CraftMesh {
   readonly group = new THREE.Group();
+  /** 壊れて落ちていく部品。機体と一緒には動かない */
+  readonly debris = new THREE.Group();
   readonly model: CraftModel;
   private readonly segments = new Map<Segment, THREE.Group>();
   private readonly hinges: Hinge[] = [];
@@ -92,6 +101,11 @@ export class CraftMesh {
   private readonly propGroups: { blades: THREE.Object3D; disc: THREE.Mesh }[] = [];
   private readonly cranks: THREE.Object3D[] = [];
   private readonly pilot: PilotMesh;
+  private readonly instruments: InstrumentMesh[] = [];
+  private readonly falling: Falling[] = [];
+  private shown: CraftFrame['broken'] = [];
+  private lost: ReadonlySet<string> = new Set();
+  private readTime = -1;
 
   constructor(readonly design: Design) {
     this.model = buildCraft(design);
@@ -111,8 +125,14 @@ export class CraftMesh {
     return g;
   }
 
+  private tag<T extends THREE.Object3D>(o: T, tag: Tag): T {
+    o.traverse((m) => { m.userData.tag = tag; });
+    return o;
+  }
   private addPart(p: Part, parent: THREE.Object3D, byId: Map<string, Part>): void {
+    const whole: Tag = { partId: p.id, owner: p.id, unit: 'whole' };
     const at = (o: THREE.Object3D): void => {
+      this.tag(o, whole);
       o.position.copy(v3(p.position));
       o.rotation.set(p.rotationDeg.x * DEG, p.rotationDeg.y * DEG, p.rotationDeg.z * DEG, 'ZYX');
       parent.add(o);
@@ -120,10 +140,18 @@ export class CraftMesh {
     switch (p.type) {
       case 'wing': case 'hTail': case 'vTail': this.addWing(p, parent); break;
       case 'control': break; // 翼と一緒に作る
-      case 'frame': parent.add(rod(p.position, p.end, p.diameter / 2, lambert(FRAME_COLOR[p.material]))); break;
+      case 'frame': {
+        const root = frameRoot(p);
+        const mid = lerpVec(p.position, p.end, root);
+        const material = lambert(FRAME_COLOR[p.material]);
+        const [startUnit, endUnit] = frameUnits(p);
+        if (root > 1e-4) parent.add(this.tag(rod(p.position, mid, p.diameter / 2, material), { ...whole, unit: startUnit }));
+        if (root < 1 - 1e-4) parent.add(this.tag(rod(mid, p.end, p.diameter / 2, material), { ...whole, unit: endUnit }));
+        break;
+      }
       case 'wire': {
         const mesh = rod(p.position, p.end, Math.max(0.0025, p.diameter / 2), lambert(0x39434d));
-        parent.add(mesh);
+        parent.add(this.tag(mesh, { ...whole, link: true }));
         const w = byId.get(p.targetId);
         if (p.use !== 'brace' || !w || !('span' in w) || w.type === 'vTail') break;
         for (const h of wingHalves(w)) {
@@ -146,7 +174,7 @@ export class CraftMesh {
         at(box);
         for (const id of [p.pedalId, p.propId]) {
           const other = id ? byId.get(id) : undefined;
-          if (other) parent.add(rod(p.position, other.position, p.method === 'shaft' ? 0.018 : 0.008, lambert(0x6d7780)));
+          if (other) parent.add(this.tag(rod(p.position, other.position, p.method === 'shaft' ? 0.018 : 0.008, lambert(0x6d7780)), { ...whole, link: true }));
         }
         break;
       }
@@ -182,9 +210,12 @@ export class CraftMesh {
         at(new THREE.Mesh(new THREE.CapsuleGeometry(p.diameter / 2, body, 4, 12).rotateX(Math.PI / 2), lambert(0xe8512a)));
         break;
       }
-      case 'instrument': // 段階 4 で盤を描く
-        at(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.04, 16).rotateX(Math.PI / 2), lambert(0x22272c)));
+      case 'instrument': {
+        const m = new InstrumentMesh(p);
+        at(m.group);
+        this.instruments.push(m);
         break;
+      }
     }
   }
 
@@ -202,16 +233,18 @@ export class CraftMesh {
       }
       return mesh;
     };
+    const keep = this.model.tuning.damage.wingKeep;
     for (const h of wingHalves(w)) {
       const mine = controls.filter((c) => c.side === 'both' || h.unit === 'whole' || c.side === h.unit);
-      const cuts = [...new Set([0, 0.88, 1, ...mine.flatMap((c) => [c.from, c.to])])].sort((a, b) => a - b);
+      const cuts = [...new Set([0, keep, 0.88, 1, ...mine.flatMap((c) => [c.from, c.to])])].sort((a, b) => a - b);
       for (let i = 0; i + 1 < cuts.length; i++) {
         const [e0, e1] = [cuts[i]!, cuts[i + 1]!];
         if (e1 - e0 < 1e-6) continue;
         const covering = mine.filter((c) => c.from <= e0 + 1e-6 && c.to >= e1 - 1e-6);
         const ratio = Math.max(0, ...covering.map((c) => c.chordRatio));
         if (ratio < 1) {
-          parent.add(flexible(h, wingPiece(w, h, e0, e1, 0, 1 - ratio, vec()), e0 >= 0.88 && w.type === 'wing' ? accent : main));
+          const mesh = flexible(h, wingPiece(w, h, e0, e1, 0, 1 - ratio, vec()), e0 >= 0.88 && w.type === 'wing' ? accent : main);
+          parent.add(this.tag(mesh, { partId: w.id, owner: w.id, unit: h.unit, eta: e0 }));
         }
       }
       for (const c of mine) {
@@ -221,7 +254,12 @@ export class CraftMesh {
           vec(h.aft.x * (x - 0.25) * chordAt(w, mid), h.aft.y * (x - 0.25) * chordAt(w, mid), h.aft.z * (x - 0.25) * chordAt(w, mid)));
         const group = new THREE.Group();
         group.position.copy(v3(pivot));
-        group.add(flexible(h, wingPiece(w, h, c.from, c.to, c.chordRatio >= 1 ? 0 : x, 1, pivot), accent));
+        const flap = lambert(0xe8512a);
+        for (const [e0, e1] of [[c.from, Math.min(c.to, keep)], [Math.max(c.from, keep), c.to]] as const) {
+          if (e1 - e0 < 1e-6) continue;
+          const mesh = flexible(h, wingPiece(w, h, e0, e1, c.chordRatio >= 1 ? 0 : x, 1, pivot), flap);
+          group.add(this.tag(mesh, { partId: c.id, owner: w.id, unit: h.unit, eta: e0 }));
+        }
         parent.add(group);
         // 後縁が法線と逆の側へ動く向きを正とする
         this.hinges.push({ controlId: c.id, group, axis: v3(h.normal).cross(v3(h.aft)).normalize() });
@@ -229,7 +267,7 @@ export class CraftMesh {
     }
   }
 
-  update(frame: CraftFrame, fromPilot: boolean): void {
+  update(frame: CraftFrame, fromPilot: boolean, aspect: number): void {
     this.group.position.copy(v3(frame.position));
     this.group.quaternion.set(frame.q.x, frame.q.y, frame.q.z, frame.q.w);
     if (this.segments.size > 0) {
@@ -273,6 +311,91 @@ export class CraftMesh {
     }
     for (const c of this.cranks) c.rotation.x = -frame.pedalAngle;
     this.pilot.update(frame, fromPilot);
+    this.updateInstruments(frame, fromPilot, aspect);
+    this.updateDamage(frame);
+  }
+
+  /** 盤の値は毎秒 10 回だけ描き直す。操縦者から読める計器にだけ値を描く */
+  private updateInstruments(frame: CraftFrame, fromPilot: boolean, aspect: number): void {
+    if (this.instruments.length === 0) return;
+    const now = Math.floor(frame.time * 10);
+    const due = now !== this.readTime || !fromPilot;
+    this.readTime = fromPilot ? now : -1;
+    const readable = due && fromPilot ? new Set(readableInstruments(this.design, aspect, this.lost).map((p) => p.id)) : new Set<string>();
+    const values = instrumentValues(frame);
+    for (const m of this.instruments) {
+      if (due || m.part.kind === 'yawString') m.update(readable.has(m.part.id) ? values : null, frame.airVelocity, m.group.quaternion);
+    }
+  }
+
+  private updateDamage(frame: CraftFrame): void {
+    if (frame.broken.length !== this.shown.length) {
+      const from = this.shown.length;
+      this.shown = frame.broken;
+      const damaged = applyDamage(this.model, frame.broken);
+      this.lost = damaged.lost;
+      const broken = new Set(frame.broken.map((b) => `${b.partId}/${b.unit}`));
+      const start = frame.broken[Math.min(from, frame.broken.length - 1)]?.time ?? 0;
+      if (frame.broken.length === 0) this.clearDebris();
+      this.group.updateMatrixWorld(true);
+      const falls: THREE.Mesh[] = [];
+      this.group.traverse((o) => {
+        const tag = o.userData.tag as Tag | undefined;
+        if (!tag || !(o instanceof THREE.Mesh)) return;
+        const frameCut = tag.eta === undefined;
+        const gone = damaged.gone.has(tag.partId) || damaged.gone.has(tag.owner)
+          || (tag.unit !== 'whole' || tag.eta !== undefined ? broken.has(`${tag.owner}/${tag.unit}`) && (frameCut || tag.eta! >= this.model.tuning.damage.wingKeep - 1e-6) : false);
+        const hidden = gone || (tag.link === true && damaged.lost.has(tag.partId));
+        if (o.userData.hidden !== true && hidden && gone) falls.push(o);
+        o.userData.hidden = hidden;
+        o.layers.set(hidden ? 1 : 0); // visible は、プロペラの円盤が別に使う
+      });
+      for (const m of falls) this.drop(m, rotate(frame.q, frame.airVelocity), start);
+    }
+    for (const f of this.falling) {
+      const t = Math.max(0, frame.time - f.start);
+      const drift = (1 - Math.exp(-1.5 * t)) / 1.5;
+      f.group.position.set(f.from.x + f.velocity.x * drift, f.from.y + f.velocity.y * drift - 5 * (t - (1 - Math.exp(-2 * t)) / 2), f.from.z + f.velocity.z * drift);
+      f.group.rotation.set(1.7 * t, 0.6 * t, 1.1 * t);
+      f.group.visible = f.group.position.y > -0.5;
+    }
+  }
+  private drop(mesh: THREE.Mesh, velocity: Vec3, start: number): void {
+    const copy = mesh.clone(false);
+    copy.layers.set(0);
+    copy.frustumCulled = true;
+    copy.geometry = mesh.geometry.clone();
+    copy.geometry.computeBoundingBox();
+    const center = copy.geometry.boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(mesh.matrixWorld);
+    copy.matrixAutoUpdate = false;
+    copy.matrix.makeTranslation(-center.x, -center.y, -center.z).multiply(mesh.matrixWorld);
+    const group = new THREE.Group();
+    group.add(copy);
+    this.debris.add(group);
+    this.falling.push({ group, from: center, velocity, start });
+  }
+  private clearDebris(): void {
+    for (const f of this.falling) for (const m of f.group.children) (m as THREE.Mesh).geometry.dispose();
+    this.falling.length = 0;
+    this.debris.clear();
+  }
+
+  /** 選んだパーツを青くする */
+  select(partId: string | null): void {
+    this.group.traverse((o) => {
+      const tag = o.userData.tag as Tag | undefined;
+      if (!tag || !(o instanceof THREE.Mesh) || !(o.material instanceof THREE.MeshLambertMaterial)) return;
+      o.userData.color ??= o.material.color.getHex();
+      o.material.color.setHex(tag.partId === partId ? 0x3f9be8 : o.userData.color as number);
+    });
+  }
+  /** 視線が最初に当たるパーツ */
+  pick(ray: THREE.Raycaster): { partId: string; distance: number } | null {
+    for (const hit of ray.intersectObject(this.group, true)) {
+      const tag = hit.object.userData.tag as Tag | undefined;
+      if (tag && hit.object.visible) return { partId: tag.partId, distance: hit.distance };
+    }
+    return null;
   }
 
   /** 外から見るときの、ちょうどよい距離 */
@@ -283,6 +406,9 @@ export class CraftMesh {
   }
   dispose(): void {
     this.group.removeFromParent();
+    this.clearDebris();
+    this.debris.removeFromParent();
+    this.instruments.forEach((m) => m.dispose());
     this.group.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       (o.geometry as THREE.BufferGeometry).dispose();

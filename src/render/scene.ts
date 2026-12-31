@@ -15,6 +15,9 @@ export class Stage {
   private readonly camera = makeCamera();
   private readonly environment: Environment;
   private craft: CraftMesh | null = null;
+  private readonly cgMark = new THREE.Mesh(
+    new THREE.SphereGeometry(0.09, 16, 12), new THREE.MeshBasicMaterial({ color: 0x1257c9, depthTest: false, transparent: true, opacity: 0.85 }),
+  );
   private quality: Quality = 'auto';
   private level = 0;
   private frames = 0;
@@ -50,7 +53,28 @@ export class Stage {
     if (this.craft?.design === design) return;
     this.craft?.dispose();
     this.craft = new CraftMesh(design);
-    this.scene.add(this.craft.group);
+    this.scene.add(this.craft.group, this.craft.debris);
+    this.cgMark.removeFromParent();
+  }
+  /** 選んだパーツを青くし、重心の印を置く。設計の画面だけで使う */
+  mark(partId: string | null, cg: { x: number; y: number; z: number } | null): void {
+    this.craft?.select(partId);
+    if (!cg || !this.craft) { this.cgMark.removeFromParent(); return; }
+    this.cgMark.renderOrder = 10;
+    this.cgMark.position.set(cg.x, cg.y, cg.z);
+    this.craft.group.add(this.cgMark);
+  }
+  /** 画面の位置（canvas の左上からの px）にあるパーツ。細いパーツも選べるよう、まわりも調べる */
+  pick(x: number, y: number): string | null {
+    const ray = new THREE.Raycaster();
+    const cast = (dx: number, dy: number): { partId: string; distance: number } | null => {
+      ray.setFromCamera(new THREE.Vector2(((x + dx) / this.size.w) * 2 - 1, 1 - ((y + dy) / this.size.h) * 2), this.camera);
+      return this.craft?.pick(ray) ?? null;
+    };
+    const center = cast(0, 0);
+    if (center) return center.partId;
+    const around = [6, 12].flatMap((r) => [0, 1, 2, 3, 4, 5, 6, 7].map((k) => cast(r * Math.cos((k * Math.PI) / 4), r * Math.sin((k * Math.PI) / 4))));
+    return around.find((h) => h !== null)?.partId ?? null;
   }
 
   renderPilot(frame: CraftFrame, view: ViewCamera): void {
@@ -59,13 +83,13 @@ export class Stage {
     this.draw(frame, true);
   }
   /** 外から見る。shift で、操作欄に隠れない位置へ機体をずらす */
-  renderOutside(frame: CraftFrame, yaw: number, pitch: number, shift: { x: number; y: number }): void {
+  renderOutside(frame: CraftFrame, yaw: number, pitch: number, shift: { x: number; y: number }, zoom = 1): void {
     const p = frame.position;
-    applyOrbit(this.camera, { x: p.x, y: p.y + 0.3, z: p.z + 0.5 }, this.craft?.viewDistance ?? 10, yaw, pitch, this.aspect, shift, this.size);
+    applyOrbit(this.camera, { x: p.x, y: p.y + 0.3, z: p.z + 0.5 }, (this.craft?.viewDistance ?? 10) / zoom, yaw, pitch, this.aspect, shift, this.size);
     this.draw(frame, false);
   }
   private draw(frame: CraftFrame, fromPilot: boolean): void {
-    this.craft?.update(frame, fromPilot);
+    this.craft?.update(frame, fromPilot, this.aspect);
     this.environment.update(this.camera.position, frame.time);
     this.renderer.render(this.scene, this.camera);
   }

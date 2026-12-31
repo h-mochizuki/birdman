@@ -4,10 +4,18 @@ import type { CraftModel } from '../design/build';
 
 export interface Intent { pitch: number; turn: number }
 
+/** 壊れていないワイヤーだけの、係数の合計 */
+const gains = (c: CraftModel['controls'][number], lost: ReadonlySet<string>): { pitch: number; turn: number } => {
+  let pitch = 0;
+  let turn = 0;
+  if (!lost.has(c.part.id)) for (const w of c.wires) if (!lost.has(w.id)) { pitch += w.pitchGain; turn += w.turnGain; }
+  return { pitch, turn };
+};
+
 /** ワイヤーでつながり、壊れていない舵があるか */
 export const effectiveControls = (model: CraftModel, lost: ReadonlySet<string>): { pitch: boolean; turn: boolean } => {
-  const live = model.controls.filter((c) => !lost.has(c.part.id) && c.wireIds.some((id) => !lost.has(id)));
-  return { pitch: live.some((c) => c.pitchGain !== 0), turn: live.some((c) => c.turnGain !== 0) };
+  const live = model.controls.map((c) => gains(c, lost));
+  return { pitch: live.some((g) => g.pitch !== 0), turn: live.some((g) => g.turn !== 0) };
 };
 
 export function stepControls(
@@ -17,9 +25,8 @@ export function stepControls(
   const step = model.tuning.control.rateDeg * dt;
   for (const c of model.controls) {
     const now = deg[c.part.id] ?? 0;
-    const connected = c.wireIds.length > 0 && !lost.has(c.part.id) && c.wireIds.some((id) => !lost.has(id));
-    const target = connected
-      ? c.part.maxDeg * clamp(intent.pitch * c.pitchGain + intent.turn * c.turnGain, -1, 1) : 0;
+    const g = gains(c, lost);
+    const target = c.part.maxDeg * clamp(intent.pitch * g.pitch + intent.turn * g.turn, -1, 1);
     out[c.part.id] = approach(now, target, step);
   }
   return out;

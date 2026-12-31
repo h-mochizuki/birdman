@@ -33,8 +33,8 @@ export const SAMPLE_GLIDER: Design = {
     control('rudder', 'ラダー', 'vtail', v(0, 1.25, 5.3), 0.5, 15),
     wire('wire-elevator', 'エレベーターのワイヤー', v(0, 0, -0.3), v(0, 0.45, 5.3), 'elevator', 'control', -1, 0),
     wire('wire-rudder', 'ラダーのワイヤー', v(0, 0, -0.3), v(0, 0.55, 5.3), 'rudder', 'control', 0, -1),
-    wire('brace-right', '右の補強ワイヤー', v(0, -0.15, -2.2), v(4, 0.9, 0.04), 'wing', 'brace'),
-    wire('brace-left', '左の補強ワイヤー', v(0, -0.15, -2.2), v(-4, 0.9, 0.04), 'wing', 'brace'),
+    { ...wire('brace-right', '右の補強ワイヤー', v(0, -0.15, -2.2), v(4, 0.9, 0.04), 'wing', 'brace'), attach: on('nose') },
+    { ...wire('brace-left', '左の補強ワイヤー', v(0, -0.15, -2.2), v(-4, 0.9, 0.04), 'wing', 'brace'), attach: on('nose') },
   ],
 };
 
@@ -54,11 +54,14 @@ export const SAMPLE_PROP: Design = {
     control('rudder', 'ラダー', 'vtail', v(0, 1.9, 5.7), 0.5, 15),
     wire('wire-elevator', 'エレベーターのワイヤー', v(0, 0, -0.3), v(0, 0.95, 5.7), 'elevator', 'control', -1, 0),
     wire('wire-rudder', 'ラダーのワイヤー', v(0, 0, -0.3), v(0, 1.05, 5.7), 'rudder', 'control', 0, -1),
-    wire('brace-right', '右の補強ワイヤー', v(0, 0.95, -1.9), v(5, 1.57, -0.03), 'wing', 'brace'),
-    wire('brace-left', '左の補強ワイヤー', v(0, 0.95, -1.9), v(-5, 1.57, -0.03), 'wing', 'brace'),
+    // 径 1 mm では、カタパルトの発進だけで切れる
+    { ...wire('brace-right', '右の補強ワイヤー', v(0, 0.95, -1.9), v(5, 1.57, -0.03), 'wing', 'brace'), attach: on('nose'), diameter: 0.0015 },
+    { ...wire('brace-left', '左の補強ワイヤー', v(0, 0.95, -1.9), v(-5, 1.57, -0.03), 'wing', 'brace'), attach: on('nose'), diameter: 0.0015 },
     { id: 'pedal', name: 'ペダル', type: 'pedal', attach: HARNESS, position: v(0, -0.05, -0.85), rotationDeg: NO_ROTATION },
     { id: 'drive', name: '伝達部', type: 'transmission', attach: HARNESS, position: v(0, 0.45, -1.5), rotationDeg: NO_ROTATION, method: 'chain', pedalId: 'pedal', propId: 'prop', gearRatio: 1.68 },
     { id: 'prop', name: 'プロペラ', type: 'propeller', attach: on('nose'), position: v(0, 0.95, -2.2), rotationDeg: NO_ROTATION, diameter: 2.8, powerCoef: 0.12, efficiency: 0.88 },
+    { id: 'altimeter', name: '高度計', type: 'instrument', attach: HARNESS, position: v(-0.2, 0.5, -0.9), rotationDeg: NO_ROTATION, kind: 'altimeter' },
+    { id: 'airspeed', name: '対気速度計', type: 'instrument', attach: HARNESS, position: v(0.2, 0.5, -0.9), rotationDeg: NO_ROTATION, kind: 'airspeed' },
   ],
 };
 

@@ -1,18 +1,23 @@
 import '../ui/style.css';
-import { SAMPLE_GLIDER } from '../core/design/samples';
+import { instrumentText, instrumentValues, readableInstruments } from '../core/instruments';
+import { SAMPLES, SAMPLE_GLIDER } from '../core/design/samples';
+import { copyDesign } from '../core/design/edit';
 import { vec } from '../core/math';
 import { pilotCamera } from '../core/view';
 import { Stage } from '../render/scene';
-import type { AppContext } from '../ui/context';
+import { type AppContext, newDesignId } from '../ui/context';
 import { el } from '../ui/dom';
+import { editorScreen } from '../ui/editor/screen';
+import { EditorState } from '../ui/editor/state';
 import { homeScreen } from '../ui/home';
 import { type FlightScreen, flightScreen } from '../ui/hud';
 import { launchScreen } from '../ui/launchScreen';
 import { resultScreen } from '../ui/result';
 import { settingsScreen } from '../ui/settings';
+import { type ViewCheckScreen, viewCheckScreen } from '../ui/viewCheck';
 import { Router } from './router';
 import type { FlightSession } from './session';
-import { AppStorage, browserStore } from './storage';
+import { AppStorage, MAX_DESIGNS, browserStore } from './storage';
 import { installTestHook } from './testHook';
 
 const uiRoot = document.getElementById('ui')!;
@@ -29,6 +34,9 @@ const start = (): void => {
   const router = new Router(uiRoot);
   let flight: FlightScreen | null = null;
   let last: FlightSession | null = null;
+  let check: ViewCheckScreen | null = null;
+  /** 一から作った機体。保存するまでは案内を出す */
+  const fromScratch = new Set<string>();
 
   const flushNotices = (): void => {
     for (const text of storage.notices.filter((t) => !shown.has(t))) {
@@ -40,12 +48,42 @@ const start = (): void => {
 
   const ctx: AppContext = {
     stage, storage, settings: storage.loadSettings(), best: storage.loadBest(),
-    design: SAMPLE_GLIDER, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: new Set(),
+    design: SAMPLE_GLIDER, designs: storage.loadDesigns(), editor: null, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: new Set(),
     goHome: () => { flight = null; last = null; router.show(homeScreen(ctx)); flushNotices(); },
     goLaunch: () => { flight = null; last = null; router.show(launchScreen(ctx)); },
     goFlight: () => { flight = flightScreen(ctx); last = flight.session; router.show(flight); },
     goResult: (session) => { flight = null; router.show(resultScreen(ctx, session)); flushNotices(); },
     goSettings: () => router.show(settingsScreen(ctx)),
+    goEditor: (design, kind) => {
+      flight = null;
+      last = null;
+      check = null;
+      if (ctx.editor?.design.id !== design.id) {
+        const sample = SAMPLES.some((s) => s.id === design.id);
+        if (kind === 'empty') fromScratch.add(design.id);
+        ctx.editor = new EditorState(sample ? copyDesign(design, newDesignId(), `${design.name}の改造`) : design, !sample && kind === undefined);
+      }
+      router.show(editorScreen(ctx, ctx.editor!));
+    },
+    goViewCheck: () => {
+      if (!ctx.editor) return;
+      check = viewCheckScreen(ctx, ctx.editor.design);
+      router.show(check);
+    },
+    saveDesign: (design) => {
+      const rest = ctx.designs.filter((d) => d.id !== design.id);
+      if (rest.length >= MAX_DESIGNS) return { ok: false, text: `保存できる機体は ${MAX_DESIGNS} 機までです。ホームから開いて、使わない機体を削除してください。` };
+      ctx.designs = [design, ...rest];
+      // 端末に残せなくても、開いている間は使える
+      const stored = storage.saveDesigns(ctx.designs);
+      return { ok: true, text: stored ? `「${design.name}」を保存しました。` : '端末に保存できませんでした。ページを閉じるまでは使えます。' };
+    },
+    removeDesign: (id) => {
+      ctx.designs = ctx.designs.filter((d) => d.id !== id);
+      storage.saveDesigns(ctx.designs);
+      if (ctx.design.id === id) ctx.design = SAMPLE_GLIDER;
+    },
+    isDerived: (id) => !fromScratch.has(id),
   };
   stage.setQuality(ctx.settings.quality);
 
@@ -61,7 +99,14 @@ const start = (): void => {
     setTimeScale: (n) => { ctx.timeScale = n; },
     advance: (seconds) => { try { flight?.advance(seconds); } catch (e) { fail(e); } },
     setOptions: (o) => { ctx.testOptions = o; },
+    pose: () => check?.pose() ?? last?.state ?? null,
+    readableInstruments: () => {
+      if (!check) return flight?.readable() ?? [];
+      const values = instrumentValues(check.pose());
+      return readableInstruments(ctx.editor!.design, stage.aspect).map((p) => ({ partId: p.id, text: instrumentText(p.kind, values) }));
+    },
     camera: () => {
+      if (check) return check.view();
       const s = last?.state;
       return pilotCamera(
         s ?? { position: vec(), q: { x: 0, y: 0, z: 0, w: 1 }, postureBlend: 1, bodyShift: { x: 0, z: 0 } },

@@ -39,6 +39,8 @@ const VALUES = {
     runway: 10,
     mu: 0.1,
     muWheel: 0.02,
+    /** 車輪の下端が、台の面からこの高さまでにあれば接しているとみなす */
+    wheelReach: 0.1,
     run: { force: 450, maxSpeed: 9 },
     push: { force: 700, maxSpeed: 12 },
     catapult: { accel: 15, maxSpeed: 11 },
@@ -85,7 +87,7 @@ const VALUES = {
   },
   prop: { inertia: 1 },
   transmission: {
-    chain: { name: 'チェーン', efficiency: 0.95, mass: 0.5, massPerM: 0.35, limit: 130 },
+    chain: { name: 'チェーン', efficiency: 0.95, mass: 0.5, massPerM: 0.35, limit: 200 },
     belt: { name: 'ベルト', efficiency: 0.9, mass: 0.3, massPerM: 0.15, limit: 75 },
     shaft: { name: 'シャフトとギア', efficiency: 0.93, mass: 1.2, massPerM: 0.6, limit: 120 },
   },
@@ -100,6 +102,27 @@ const VALUES = {
   flex: { lag: 0.15, maxRatio: 0.35 },
   /** 補強ワイヤーを翼端に付けたときに増える剛性の割合 */
   braceGain: 0.8,
+  /** 機体の破損（docs/design.md 11.2） */
+  damage: {
+    /** 前後方向の曲げは、上下より強い */
+    chordwiseStrength: 1.5,
+    /** 補強ワイヤーが受け持つ、翼根のモーメントの割合 */
+    braceShare: 0.5,
+    /** ワイヤーの引っ張り強さ Pa */
+    wireStress: 1.2e9,
+    /** 舵のワイヤーを引く腕の長さ m と、舵のモーメント係数の傾き */
+    hornArm: 0.05, hingeSlope: 0.6,
+    /** 折れた翼に残る翼幅の割合と、折れたフレームの根元に残るパーツの範囲 m */
+    wingKeep: 0.4, frameKeep: 0.5,
+    /** 伝達部が壊れやすくなる度合い。チェーンはリズムの乱れ、シャフトは長さ（1 m あたり） */
+    chainRhythm: 1.5, shaftLength: 0.25,
+  },
+  /** 着水の衝撃（docs/design.md 11.4）。止まるまでの距離 m を足し合わせる */
+  impact: {
+    horizontal: 0.35, distance: 0.5, bodyAligned: 0.7, float: 0.6, floatVolume: 0.1, floatReach: 0.1,
+    /** 怪我が「重い」になる、限界に対する割合 */
+    heavy: 2,
+  },
   parts: {
     pedalMass: 2, propMass: 0.18, wheelMass: 0.3, wheelMassPerR: 2, floatDensity: 30,
     controlMass: 0.1, controlDensity: 0.3, wireDensity: 7800,

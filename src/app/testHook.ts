@@ -1,6 +1,6 @@
 // 自動テストの口（docs/design.md 19 章）。URL に ?test=1 を付けたときだけ作る。
 // 状態を書き換えて結果を作る関数は置かない。
-import type { Vec3 } from '../core/math';
+import type { Quat, Vec3 } from '../core/math';
 import { add, rotate } from '../core/math';
 import type { FlightResult, SimOptions, SimState } from '../core/physics/sim';
 import { type ViewCamera, projectPoint } from '../core/view';
@@ -13,11 +13,13 @@ export interface TestSource {
   advance(seconds: number): void;
   setOptions(o: Pick<SimOptions, 'wind' | 'tuning' | 'effects'>): void;
   camera(): ViewCamera;
+  /** 表示中の機体の位置と姿勢 */
+  pose(): { position: Vec3; q: Quat } | null;
+  readableInstruments(): { partId: string; text: string }[];
 }
 export interface TestApi extends TestSource {
   /** 機体座標の点を画面へ。x と y は −1〜1（右と上が正） */
   project(point: Vec3): { x: number; y: number; visible: boolean };
-  readableInstruments(): { partId: string; text: string }[];
   replayState(): null;
 }
 declare global {
@@ -36,10 +38,11 @@ export const installTestHook = (source: TestSource): void => {
     setOptions: (o) => source.setOptions(copy(o)),
     camera: () => copy(source.camera()),
     project: (point) => {
-      const s = source.state();
+      const s = source.pose();
       return projectPoint(s ? add(s.position, rotate(s.q, point)) : point, source.camera());
     },
-    readableInstruments: () => [], // 段階 4 で計器を加える
+    pose: () => copy(source.pose()),
+    readableInstruments: () => source.readableInstruments(),
     replayState: () => null, // 段階 6 でリプレイを加える
   };
 };

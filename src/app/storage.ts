@@ -1,10 +1,14 @@
 // 端末内への保存（docs/design.md 5.2）。読めないデータは退避し、初期値で続ける。
+import type { Design } from '../core/design/types';
+import { validateDesign } from '../core/design/validate';
 import type { BestRecord } from '../core/records';
 
 export interface Settings { schema: 1; invertPitch: boolean; wind: boolean; quality: 'auto' | 'high' | 'low' }
 export const DEFAULT_SETTINGS: Settings = { schema: 1, invertPitch: false, wind: true, quality: 'auto' };
 const RECORDS = 'birdman.records';
 const SETTINGS = 'birdman.settings';
+const DESIGNS = 'birdman.designs';
+export const MAX_DESIGNS = 50;
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
 type Obj = Record<string, unknown>;
@@ -34,12 +38,14 @@ export class AppStorage {
     } catch { /* 退避できなくても続ける */ }
     return undefined;
   }
-  private write(key: string, value: unknown): void {
+  private write(key: string, value: unknown): boolean {
     try {
       if (!this.store) throw new Error('保存先がありません');
       this.store.setItem(key, JSON.stringify(value));
+      return true;
     } catch {
       this.notify('端末に保存できませんでした。このまま遊べますが、記録は残りません。');
+      return false;
     }
   }
 
@@ -53,6 +59,31 @@ export class AppStorage {
     })?.best ?? null;
   }
   saveBest(best: BestRecord | null): void { this.write(RECORDS, { schema: 1, best }); }
+
+  /** 保存した機体。壊れたものだけを除き、元の文字列は退避する */
+  loadDesigns(): Design[] {
+    let dropped = false;
+    const items = this.read<Design[]>(DESIGNS, { schema: 1, items: [] }, (v) => {
+      if (!Array.isArray(v.items)) return undefined;
+      const ids = new Set<string>();
+      return v.items.flatMap((item: unknown) => {
+        const r = validateDesign(item);
+        if (!r.ok || ids.has(r.design.id) || r.design.id.startsWith('sample-')) { dropped = true; return []; }
+        ids.add(r.design.id);
+        return [r.design];
+      });
+    }) ?? [];
+    if (dropped) {
+      this.notify('保存した機体の一部を読めなかったため、除きました。');
+      try {
+        const raw = this.store?.getItem(DESIGNS);
+        if (raw) this.store?.setItem(`${DESIGNS}.broken`, raw);
+        this.saveDesigns(items);
+      } catch { /* 退避できなければ、元のデータを残す */ }
+    }
+    return items;
+  }
+  saveDesigns(items: readonly Design[]): boolean { return this.write(DESIGNS, { schema: 1, items }); }
 
   loadSettings(): Settings {
     return this.read<Settings>(SETTINGS, DEFAULT_SETTINGS, (v) =>

@@ -3,22 +3,29 @@ import {
   DEG, IDENTITY, type Quat, type Vec3, add, addScaled, clamp, cross, dot, integrateQuat, isFiniteVec, length,
   mat3Inverse, mat3MulVec, quatFromAxisAngle, rotate, rotateInv, scale, sub, vec,
 } from '../math';
-import { buildCraft } from '../design/build';
+import { type BreakEvent, type CraftModel, buildCraft } from '../design/build';
 import type { Design, LaunchMethod } from '../design/types';
 import { type DeepPartial, type Tuning, makeTuning } from '../tuning';
 import { courseDistance } from '../course';
 import { type AeroResult, computeAero, motionRate, substepsFor } from './aero';
 import { effectiveControls, stepBodyShift, stepControls } from './control';
 import { launchForces } from './launch';
-import { type ArmLoads, NO_ARM_LOADS, shoulderLoads, stepFlex } from './loads';
+import { type Impact, waterImpact } from './impact';
+import {
+  type ArmLoads, BODY_LOAD_PARTS, type BodyLoad, type BodyValues, NO_ARM_LOADS, type PartLoad, applyDamage, bodyLoad, bodyLoads, partLoads,
+  stepFlex, transmissionLoad,
+} from './loads';
 import { addedMass } from './mass';
 import { type PosedCraft, type PoseState, poseCraft, updateFlex } from './pose';
 import { type PedalState, initialPedal, stepPedal } from './propulsion';
 import { type StaminaState, initialStamina, stepStamina } from './stamina';
 
+export type { BreakEvent } from '../design/build';
+export type { BodyLoad, BodyLoadPart, PartLoad } from './loads';
+
 /** pitch と turn は −1〜1（機首上げ、右が正）、taps は 1 刻み内のタップ数 */
 export interface Input { pitch: number; turn: number; taps: number }
-/** 初期値はすべて true。false は効果だけを消し、重量と抵抗は残す */
+/** 初期値はすべて true。false は効果だけを消し、重量と抵抗は残す。damage は、機体の破損と人体の損傷によるリタイアの両方 */
 export interface Effects {
   wheelRolling: boolean; floatCushion: boolean; groundEffect: boolean;
   wakeInterference: boolean; propWash: boolean; wingFlex: boolean; damage: boolean;
@@ -35,9 +42,6 @@ export interface SimOptions {
   /** 発進を省いて空中から始める */
   start?: StartState;
 }
-export type BodyLoadPart = 'neck' | 'spine' | 'shoulderL' | 'shoulderR' | 'hipL' | 'hipR';
-export interface BodyLoad { part: BodyLoadPart; value: number; limit: number; unit: 'N' | 'N·m'; ratio: number }
-export interface BreakEvent { time: number; partId: string; unit: 'whole' | 'left' | 'right' | 'front' | 'rear' }
 export interface SimState {
   phase: 'launch' | 'flight' | 'ended';
   time: number;
@@ -45,6 +49,8 @@ export interface SimState {
   position: Vec3; q: Quat;
   /** 重心の速度（世界座標）、角速度（機体座標） */
   velocity: Vec3; omega: Vec3;
+  /** 重心の、空気に対する速度（機体座標） */
+  airVelocity: Vec3;
   /** 機体座標の重心 */
   cg: Vec3; mass: number;
   bodyShift: { x: number; z: number }; struggling: boolean; postureBlend: number; armAngle: number;
@@ -53,14 +59,14 @@ export interface SimState {
   pedalRpm: number; propRpm: number; thrust: number; legPower: number; legTorque: number;
   /** 発進時に外から押す力と、走行抵抗 */
   externalForce: number; rollingResistance: number;
-  loads: BodyLoad[]; broken: BreakEvent[]; wingFlex: { partId: string; side: 'left' | 'right'; tip: number }[];
+  loads: BodyLoad[]; partLoads: PartLoad[]; broken: BreakEvent[]; wingFlex: { partId: string; side: 'left' | 'right'; tip: number }[];
   distance: number; turned: boolean; maxAlphaDeg: number;
 }
 export interface FlightResult {
   outcome: 'landed' | 'retired'; distance: number; turned: boolean; time: number;
   position: Vec3; takeoffSpeed: number;
   cause?: BodyLoad;
-  impact?: { worst: BodyLoad; injury: 'none' | 'light' | 'heavy' };
+  impact?: Impact;
   broken: BreakEvent[];
 }
 export interface Simulation {
@@ -70,7 +76,6 @@ export interface Simulation {
   readonly result: FlightResult | null;
 }
 
-const NONE: ReadonlySet<string> = new Set();
 const RPM = 60 / (2 * Math.PI);
 
 interface Motion { p: Vec3; q: Quat; u: Vec3; w: Vec3 }
@@ -82,7 +87,9 @@ export function createSimulation(design: Design, method: LaunchMethod, options: 
 class FlightSimulation implements Simulation {
   result: FlightResult | null = null;
   private readonly t: Tuning;
-  private readonly model;
+  /** 壊れる前の機体と、壊れた分を除いた機体 */
+  private readonly intact: CraftModel;
+  private model: CraftModel;
   private readonly effects: Effects;
   private readonly wind: Vec3;
   private readonly method: LaunchMethod;
@@ -107,7 +114,10 @@ class FlightSimulation implements Simulation {
   private rolling = 0;
   private speed = 0;
   private takeoffSpeed = 0;
-  private shoulders = { left: 0, right: 0 };
+  /** 0.1 秒の遅れをかけた、人体と機体の負荷 */
+  private body: BodyValues = { neck: 0, spine: 0, shoulderL: 0, shoulderR: 0, hipL: 0, hipR: 0 };
+  private parts: PartLoad[] = [];
+  private broken: BreakEvent[] = [];
   /** 翼端のたわみ m（CraftModel.flexes の順） */
   private flex: number[] = [];
   private maxAlpha = 0;
@@ -115,7 +125,8 @@ class FlightSimulation implements Simulation {
 
   constructor(design: Design, method: LaunchMethod, options: SimOptions) {
     this.t = makeTuning(options.tuning);
-    this.model = buildCraft(design, this.t);
+    this.intact = buildCraft(design, this.t);
+    this.model = this.intact;
     this.effects = { ...ALL_EFFECTS, ...options.effects };
     this.method = method;
     const wind = options.wind ?? vec();
@@ -141,12 +152,10 @@ class FlightSimulation implements Simulation {
 
   get state(): SimState {
     const { m, craft, pedal } = this;
-    const limit = this.t.limits.shoulder;
-    const armLoad = (part: BodyLoadPart, value: number): BodyLoad => ({ part, value, limit, unit: 'N·m', ratio: value / limit });
     return {
       phase: this.phase, time: this.time,
       position: this.basePosition(), q: { ...m.q },
-      velocity: rotate(m.q, m.u), omega: { ...m.w },
+      velocity: rotate(m.q, m.u), omega: { ...m.w }, airVelocity: this.airVelocity(),
       cg: { ...craft.mass.cg }, mass: craft.mass.mass,
       bodyShift: { ...this.shift }, struggling: this.struggling, postureBlend: this.blend, armAngle: this.armAngle,
       controls: this.model.controls.map((c) => ({ partId: c.part.id, deg: this.controlDeg[c.part.id] ?? 0 })),
@@ -154,8 +163,8 @@ class FlightSimulation implements Simulation {
       pedalRpm: pedal.pedal * RPM, propRpm: pedal.prop * RPM, thrust: pedal.thrust,
       legPower: pedal.legPower, legTorque: pedal.legTorque,
       externalForce: this.external, rollingResistance: this.rolling,
-      loads: [armLoad('shoulderL', this.shoulders.left), armLoad('shoulderR', this.shoulders.right)],
-      broken: [], wingFlex: this.model.flexes.map((h, i) => ({ partId: h.partId, side: h.side, tip: this.flex[i] ?? 0 })),
+      loads: BODY_LOAD_PARTS.map((p) => bodyLoad(p, this.body[p], this.t)), partLoads: this.parts.map((p) => ({ ...p })),
+      broken: this.broken.map((b) => ({ ...b })), wingFlex: this.model.flexes.map((h, i) => ({ partId: h.partId, side: h.side, tip: this.flex[i] ?? 0 })),
       distance: this.distance, turned: false, maxAlphaDeg: this.maxAlpha / DEG,
     };
   }
@@ -170,7 +179,12 @@ class FlightSimulation implements Simulation {
     if (this.phase === 'launch') this.stepLaunch(dt);
     else this.stepFlight(dt);
     this.checkFinite();
+    if (this.effects.damage) this.checkDamage();
     if (this.phase === 'flight') this.checkEnd();
+  }
+
+  private airVelocity(): Vec3 {
+    return sub(this.m.u, rotateInv(this.m.q, this.wind));
   }
 
   private basePosition(): Vec3 {
@@ -193,8 +207,8 @@ class FlightSimulation implements Simulation {
     const flying = this.phase === 'flight';
     if (flying && this.blend < 1) this.blend = Math.min(1, this.blend + dt / t.launch.transitionTime);
 
-    const effective = effectiveControls(model, NONE);
-    this.controlDeg = stepControls(model, this.controlDeg, intent, NONE, dt);
+    const effective = effectiveControls(model, model.lost);
+    this.controlDeg = stepControls(model, this.controlDeg, intent, model.lost, dt);
     const shiftIntent = flying && model.design.pilot.mobility > 0
       ? { pitch: effective.pitch ? 0 : intent.pitch, turn: effective.turn ? 0 : intent.turn } : { pitch: 0, turn: 0 };
     this.shift = stepBodyShift(model, this.shift, shiftIntent, effective, dt);
@@ -202,7 +216,7 @@ class FlightSimulation implements Simulation {
     this.struggling = shiftEffort > 0;
 
     const canPush = this.blend >= 1 && !this.stamina.exhausted;
-    const airspeed = Math.max(0, -(this.m.u.z - rotateInv(this.m.q, this.wind).z));
+    const airspeed = Math.max(0, -this.airVelocity().z);
     this.pedal = stepPedal(model, model.drive, this.pedal, taps, canPush, airspeed, dt);
 
     let flaps = 0;
@@ -216,7 +230,7 @@ class FlightSimulation implements Simulation {
       legPower: this.pedal.legPower, irregularity: this.pedal.irregularity,
       controlEffort: Math.max(effective.pitch ? Math.abs(intent.pitch) : 0, effective.turn ? Math.abs(intent.turn) : 0),
       shiftEffort, steering: intent.pitch !== 0 || intent.turn !== 0,
-      armLoad: Math.max(this.shoulders.left, this.shoulders.right) / t.limits.shoulder,
+      armLoad: Math.max(this.body.shoulderL, this.body.shoulderR) / t.limits.shoulder,
       flaps, sinceTap: this.flapTime >= 0 ? 0 : this.pedal.sinceTap,
     }, t, dt);
     this.craft = this.pose(this.armRate);
@@ -279,7 +293,8 @@ class FlightSimulation implements Simulation {
     m.u = rotateInv(m.q, vec(0, 0, -this.speed));
     const aero = this.aeroAt(m);
     const force = rotate(m.q, add(aero.force, this.propForce().force));
-    const f = launchForces(this.method, this.speed, mass, this.model.partsMass, -force.z, force.y, t.launch.mu, t);
+    const mu = this.effects.wheelRolling && this.model.deckWheels.length > 0 ? t.launch.muWheel : t.launch.mu;
+    const f = launchForces(this.method, this.speed, mass, this.model.partsMass, -force.z, force.y, mu, t);
     this.external = f.external;
     this.rolling = f.rolling;
     this.updateLoads(aero, rotateInv(m.q, vec(0, t.env.g, -f.accel)), dt);
@@ -319,7 +334,7 @@ class FlightSimulation implements Simulation {
       return { du: vec(F.x / linear.x, F.y / linear.y, F.z / linear.z), dw: mat3MulVec(inverse, T) };
     };
 
-    const air = sub(this.m.u, rotateInv(this.m.q, this.wind));
+    const air = this.airVelocity();
     const n = substepsFor(motionRate(this.craft, air, this.m.w, linear, inverse), dt, t);
     const h = dt / n;
     let last: AeroResult | null = null;
@@ -349,13 +364,50 @@ class FlightSimulation implements Simulation {
   }
 
   private updateLoads(aero: AeroResult, felt: Vec3, dt: number): void {
-    const now = shoulderLoads(this.craft, aero, felt, this.blend);
+    const { model, craft, pedal } = this;
+    const propId = model.drive?.prop.id ?? null;
+    const now = bodyLoads(craft, aero, felt, this.blend, this.shift, pedal.thrust, propId);
     this.arms = now.arms;
-    if (this.effects.wingFlex) this.flex = stepFlex(this.craft, aero, felt, this.flex, dt);
+    if (this.effects.wingFlex) this.flex = stepFlex(craft, aero, felt, this.flex, dt);
     const k = 1 - Math.exp(-dt / this.t.loadLag);
-    this.shoulders = {
-      left: this.shoulders.left + (now.left - this.shoulders.left) * k,
-      right: this.shoulders.right + (now.right - this.shoulders.right) * k,
+    for (const p of BODY_LOAD_PARTS) this.body[p] += (now.values[p] - this.body[p]) * k;
+    const pressure = 0.5 * this.t.env.rho * length(this.airVelocity()) ** 2;
+    const before = this.parts;
+    this.parts = partLoads(craft, aero, felt, pedal.thrust, propId, pressure, this.controlDeg);
+    this.parts.forEach((p, i) => {
+      const old = before[i]?.partId === p.partId && before[i]?.unit === p.unit
+        ? before[i] : before.find((b) => b.partId === p.partId && b.unit === p.unit);
+      p.value = (old?.value ?? 0) + (p.value - (old?.value ?? 0)) * k;
+      p.ratio = p.value / p.limit;
+    });
+    // 伝達部は遅れをかけず、脚の力そのもので判定する
+    const drive = transmissionLoad(model, pedal.legTorque, pedal.irregularity);
+    if (drive) this.parts.push(drive);
+  }
+
+  /** 限界を超えたパーツを壊し、人体の限界を超えていれば飛行を終える */
+  private checkDamage(): void {
+    const over = this.parts.filter((p) => p.ratio > 1);
+    if (over.length > 0) {
+      this.broken = [...this.broken, ...over.map((p) => ({ time: this.time, partId: p.partId, unit: p.unit }))];
+      this.model = applyDamage(this.intact, this.broken);
+      this.parts = this.parts.filter((p) => p.ratio <= 1 && !this.model.lost.has(p.partId));
+      // 重心は飛ぶが、機体そのものの位置と動きは変えない
+      const base = this.basePosition();
+      const before = this.craft.mass.cg;
+      this.lastPose = null;
+      this.craft = this.pose(this.armRate);
+      const { cg } = this.craft.mass;
+      this.m = { ...this.m, p: add(base, rotate(this.m.q, cg)), u: add(this.m.u, cross(this.m.w, sub(cg, before))) };
+    }
+    const worst = BODY_LOAD_PARTS.map((p) => bodyLoad(p, this.body[p], this.t)).reduce((a, b) => (b.ratio > a.ratio ? b : a));
+    if (worst.ratio > 1) this.finish({ outcome: 'retired', cause: worst });
+  }
+  private finish(how: Pick<FlightResult, 'outcome' | 'cause' | 'impact'>): void {
+    this.phase = 'ended';
+    this.result = {
+      ...how, distance: this.distance, turned: false, time: this.time,
+      position: this.basePosition(), takeoffSpeed: this.takeoffSpeed, broken: this.broken.map((b) => ({ ...b })),
     };
   }
 
@@ -372,11 +424,10 @@ class FlightSimulation implements Simulation {
     const base = dot(cg, up);
     const touching = this.craft.contacts.some((c) => m.p.y - base + dot(c.pos, up) <= 0);
     if (!touching && this.time < this.t.rules.maxFlightTime) return;
-    this.phase = 'ended';
-    this.result = {
-      outcome: 'landed', distance: this.distance, turned: false, time: this.time,
-      position: this.basePosition(), takeoffSpeed: this.takeoffSpeed, broken: [],
-    };
+    this.finish({
+      outcome: 'landed',
+      impact: waterImpact(this.craft, m.q, m.p, rotate(m.q, m.u), this.blend, this.shift, this.effects.floatCushion),
+    });
   }
 }
 

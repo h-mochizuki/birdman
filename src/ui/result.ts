@@ -1,10 +1,15 @@
 import type { Screen } from '../app/router';
 import type { FlightSession } from '../app/session';
+import { BODY_NAMES, breakName } from '../core/design/names';
+import type { BodyLoad } from '../core/physics/loads';
 import { isRecordable, updateBest } from '../core/records';
 import { makeTuning } from '../core/tuning';
 import { type AppContext, methodName } from './context';
 import { button, el, meters } from './dom';
 import { panelShift } from './preview';
+
+const INJURY = { none: 'なし', light: '軽い', heavy: '重い' } as const;
+const loadText = (l: BodyLoad): string => `${BODY_NAMES[l.part]} ${l.value.toFixed(0)} ${l.unit}（限界 ${l.limit} ${l.unit}）`;
 
 export const resultScreen = (ctx: AppContext, session: FlightSession): Screen => {
   const result = session.sim.result!;
@@ -20,17 +25,24 @@ export const resultScreen = (ctx: AppContext, session: FlightSession): Screen =>
   }
   const row = (name: string, value: string, testid?: string): HTMLElement =>
     el('div', { class: 'row' }, el('dt', {}, name), el('dd', { testid }, value));
+  const retired = result.outcome === 'retired';
+  const broken = [...new Set(result.broken.map((b) => breakName(session.design, b)))];
+  const { impact, cause } = result;
   const element = el('main', { class: 'screen with-panel' },
     el('section', { class: 'panel result' },
-      el('p', { class: 'outcome' }, '着水', isNew && el('em', {}, '自己記録を更新')),
+      el('p', { class: 'outcome' }, retired ? '操縦者がけがをしてリタイア' : '着水', isNew && el('em', {}, '自己記録を更新')),
       el('p', { class: 'distance', testid: 'result-distance' }, meters(result.distance)),
-      !isRecordable(result, rules) && el('p', { class: 'muted' }, '記録対象外'),
+      !isRecordable(result, rules) && el('p', { class: 'muted' }, 'リタイアは記録対象外'),
       el('dl', {},
+        ...(cause ? [row('けがの原因', loadText(cause), 'result-cause')] : []),
+        ...(impact ? [row('着水のけが', INJURY[impact.injury], 'result-injury'), row('着水の衝撃', loadText(impact.worst), 'result-impact')] : []),
+        ...(broken.length > 0 ? [row('壊れた所', broken.join('、'), 'result-broken')] : []),
         row('自己記録', ctx.best ? meters(ctx.best.distance) : 'なし', 'result-best'),
         row('機体', session.design.name),
         row('発進', `${methodName(session.method)}・離陸 ${result.takeoffSpeed.toFixed(1)} m/s`),
         row('飛行時間', `${result.time.toFixed(1)} 秒`)),
       el('div', { class: 'actions' },
+        button('設計を直す', 'to-editor', () => ctx.goEditor(session.design)),
         button('ホーム', 'to-home', () => ctx.goHome()),
         button('再挑戦', 'retry', () => ctx.goLaunch(), 'primary'))),
   );

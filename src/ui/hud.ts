@@ -1,13 +1,23 @@
 import { pilotCamera, type ViewCamera } from '../core/view';
 import { effectiveControls } from '../core/physics/control';
 import { buildCraft } from '../core/design/build';
+import { breakName } from '../core/design/names';
+import { instrumentText, instrumentValues, readableInstruments } from '../core/instruments';
+import { applyDamage } from '../core/physics/loads';
+import { makeTuning } from '../core/tuning';
 import type { Screen } from '../app/router';
 import { FlightInput } from '../app/input';
 import { FlightSession } from '../app/session';
 import type { AppContext } from './context';
 import { button, el } from './dom';
 
-export interface FlightScreen extends Screen { readonly session: FlightSession; view(): ViewCamera; advance(seconds: number): void }
+export interface FlightScreen extends Screen {
+  readonly session: FlightSession; view(): ViewCamera; advance(seconds: number): void;
+  /** 操縦者から読める計器と、その値 */
+  readable(): { partId: string; text: string }[];
+}
+/** 壊れたことを知らせる時間（秒） */
+const BREAK_NOTE = 3;
 
 const helpText = (ctx: AppContext): string[] => {
   const model = buildCraft(ctx.design);
@@ -65,7 +75,9 @@ export const flightScreen = (ctx: AppContext): FlightScreen => {
     setText(stamina, `${Math.ceil(s.stamina)}`);
     bar.style.width = `${s.stamina}%`;
     barBox.classList.toggle('low', s.stamina < 25);
-    setText(note, s.exhausted ? '体力が尽きた！' : s.struggling ? '体重移動で立て直し中' : '');
+    const last = s.broken.at(-1);
+    const fresh = last && s.time - last.time < BREAK_NOTE ? s.broken.filter((b) => b.time === last.time) : [];
+    setText(note, fresh.length > 0 ? `${fresh.slice(0, 2).map((b) => breakName(ctx.design, b)).join('、')}${fresh.length > 2 ? 'など' : ''}が壊れた！` : s.exhausted ? '体力が尽きた！' : s.struggling ? '体重移動で立て直し中' : '');
     if (help) help.classList.toggle('gone', s.time > 7);
   };
   let left = false;
@@ -76,6 +88,11 @@ export const flightScreen = (ctx: AppContext): FlightScreen => {
   updateHud();
   return {
     name: 'flight', element, session, view,
+    readable: () => {
+      const s = session.state;
+      const { lost } = applyDamage(buildCraft(ctx.design, makeTuning(session.options.tuning)), s.broken);
+      return readableInstruments(ctx.design, ctx.stage.aspect, lost).map((p) => ({ partId: p.id, text: instrumentText(p.kind, instrumentValues(s)) }));
+    },
     advance: (seconds) => { session.advanceBy(seconds); updateHud(); finish(); },
     frame: (elapsed, now) => {
       session.advanceReal(elapsed, now, ctx.timeScale);

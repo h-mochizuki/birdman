@@ -55,7 +55,8 @@ export class FlightSession {
       position: lerpVec(s.position, e.position, t), q: slerp(s.q, e.q, t),
       bodyShift: { x: lerp(s.bodyShift.x, e.bodyShift.x, t), z: lerp(s.bodyShift.z, e.bodyShift.z, t) },
       postureBlend: lerp(s.postureBlend, e.postureBlend, t), armAngle: lerp(s.armAngle, e.armAngle, t),
-      struggling: e.struggling, controls: e.controls, wingFlex: e.wingFlex,
+      struggling: e.struggling, controls: e.controls, wingFlex: e.wingFlex, broken: e.broken,
+      airVelocity: lerpVec(s.airVelocity, e.airVelocity, t),
       pedalAngle: lerp(a.pedalAngle, b.pedalAngle, t), propAngle: lerp(a.propAngle, b.propAngle, t),
       propRpm: e.propRpm, time: lerp(s.time, e.time, t),
     };

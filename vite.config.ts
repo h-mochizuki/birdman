@@ -7,5 +7,7 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts', 'tests/acceptance/**/*.test.ts'],
     environment: 'node',
     testTimeout: 30000,
+    // 計算が主なので、論理 CPU の数だけ並べると互いに遅くなり、長い飛行のテストが時間切れになる
+    maxWorkers: '50%',
   },
 });

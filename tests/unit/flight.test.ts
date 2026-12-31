@@ -309,7 +309,7 @@ describe('漕ぎと体力', () => {
   });
   test('体力が尽きると、腕の羽が上へ折れ、揚力が減る', () => {
     const lift = (armSupport: number) => run(
-      createSimulation(SAMPLE_ARM, 'push', { start: levelStart(20, 200), tuning: { stamina: { armSupport } } }), 2);
+      createSimulation(SAMPLE_ARM, 'push', { start: levelStart(20, 200), tuning: { stamina: { armSupport } }, effects: { damage: false } }), 2);
     const tired = lift(1e5);
     expect(tired.armAngle).toBeGreaterThan(70);
     expect(rotate(tired.q, tired.velocity)).toBeDefined();

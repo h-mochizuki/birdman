@@ -1,5 +1,6 @@
 // 視点、画角、投影（docs/design.md 15 章）。描画、視界の確認、テストが同じ計算を使う。
 import { DEG, type Quat, type Vec3, add, clamp, quatFromAxisAngle, quatMul, rotate, rotateInv, smoothstep, sub, vec } from './math';
+import type { BreakEvent } from './design/build';
 import type { Posture } from './design/types';
 import { eyePosition } from './physics/pilot';
 
@@ -18,6 +19,9 @@ export interface CraftFrame {
   controls: { partId: string; deg: number }[];
   /** 翼端のたわみ m */
   wingFlex: { partId: string; side: 'left' | 'right'; tip: number }[];
+  broken: BreakEvent[];
+  /** 重心の、空気に対する速度（機体座標） */
+  airVelocity: Vec3;
   /** ペダルとプロペラの回転角 rad、時刻 s */
   pedalAngle: number; propAngle: number; propRpm: number; time: number;
 }
