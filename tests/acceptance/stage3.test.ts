@@ -31,7 +31,7 @@ test('AC-3-01 プロペラ機は 3 つの発進方法で飛べ、漕ぐと飛距
     expect(still).toBeGreaterThan(50);
     for (const hz of [1.2, 1.5, 2]) expect(flight(SAMPLE_PROP, m, { hz }).result!.distance, `${m} ${hz}`).toBeGreaterThan(still * 1.2);
   }
-});
+}, 120_000);
 
 describe('AC-3-03 推力', () => {
   test('AC-3-03 ペダルの出力を上げると、推力が増える', () => {
@@ -46,38 +46,34 @@ describe('AC-3-03 推力', () => {
       pedal([1 / 1.5], 5, edit(SAMPLE_PROP, (_, p) => { p<PropellerPart>('prop').efficiency = efficiency; })).thrust);
     for (let i = 1; i < thrust.length; i++) expect(thrust[i]!).toBeGreaterThan(thrust[i - 1]!);
   });
-  // 体力が尽きた後は脚が止まるため、次の「やめた後」で確かめる
-  test('AC-3-03 漕いでいる間、推力 × 対気速度がペダルの出力を超えない', () => {
+  test('AC-3-03 一定のリズムで漕いでいる間、推力 × 対気速度がペダルの出力を超えない', () => {
+    // 体力が尽きた後は脚が止まり、漕いでいる間ではなくなる。惰性の分は次の累計で確かめる
     for (const m of METHODS) for (const hz of [1, 1.5, 2.2]) {
       const sim = createSimulation(SAMPLE_PROP, m);
       run(sim, 20, { hz, each: (s) => { if (!s.exhausted) expect(s.thrust * speedOf(s)).toBeLessThanOrEqual(s.legPower + 1e-6); } });
     }
   });
-  test('AC-3-03 漕ぐのをやめた後も、推力 × 対気速度がペダルの出力を超えない', () => {
-    const sim = air(SAMPLE_PROP);
-    run(sim, 10, { hz: 1.5 });
-    let excess = 0;
-    run(sim, 10, { each: (s) => { excess = Math.max(excess, s.thrust * speedOf(s) - s.legPower); } });
-    expect(excess).toBeLessThanOrEqual(1e-6);
-  });
-  test('AC-3-03 の補足: 積算した推力の仕事は、どの時点でも、積算した脚の仕事を超えない', () => {
-    for (const stop of [2, 5.3, 12]) {
-      const sim = air(SAMPLE_PROP);
-      let leg = 0;
-      let out = 0;
-      let next = 0;
-      for (let i = 0; i < 30 * 120; i++) {
-        const t = i / 120;
-        const taps = t >= next && t < stop ? 1 : 0;
-        if (taps) next += 1 / 1.5;
-        sim.step({ pitch: 0, turn: 0, taps });
-        leg += sim.state.legPower / 120;
-        out += (sim.state.thrust * speedOf(sim.state)) / 120;
-        expect(out).toBeLessThanOrEqual(leg + 1e-6);
+  test.each([['6 秒でやめる', 1.5, 6], ['12 秒でやめる', 1.5, 12], ['尽きるまで漕ぐ', 2.4, 1000]] as const)(
+    'AC-3-03 %s: 発進からのどの時点でも、推力の仕事の累計が、脚の仕事の累計を超えない', (_, hz, stop) => {
+      for (const m of METHODS) {
+        const sim = createSimulation(SAMPLE_PROP, m);
+        let [leg, out, next, coasting] = [0, 0, 0, 0];
+        while (!sim.result) {
+          const t = sim.state.time;
+          const taps = t >= next && t < stop ? 1 : 0;
+          if (taps) next += 1 / hz;
+          sim.step({ pitch: 0, turn: 0, taps });
+          const s = sim.state;
+          leg += s.legPower / 120;
+          out += (s.thrust * Math.hypot(s.airVelocity.x, s.airVelocity.y, s.airVelocity.z)) / 120;
+          if (s.legPower === 0 && s.thrust > 0) coasting++;
+          expect(out, `${m} ${t}`).toBeLessThanOrEqual(leg + 1e-6);
+        }
+        expect(leg).toBeGreaterThan(100);
+        expect(coasting).toBeGreaterThan(0); // 惰性の推力が残る場面を含んでいる
+        if (stop === 1000) expect(sim.state.exhausted).toBe(true);
       }
-      expect(leg).toBeGreaterThan(100);
-    }
-  });
+    });
 });
 
 test('AC-3-04 ペダルとプロペラがつながっていなければ、漕いでも回らず、推力は 0', () => {

@@ -1,5 +1,7 @@
 import { type CDPSession, type Page, expect, test as base } from '@playwright/test';
 import type { TestApi } from '../../src/app/testHook';
+import { SAMPLE_ARM, SAMPLE_GLIDER } from '../../src/core/design/samples';
+import type { Design } from '../../src/core/design/types';
 
 declare global { interface Window { __birdman?: TestApi } }
 
@@ -76,3 +78,32 @@ export async function press(page: Page, touch: Touch, name: string): Promise<voi
   const box = (await id(page, name).boundingBox())!;
   await touch.tap(box.x + box.width / 2, box.y + box.height / 2);
 }
+
+/** 保存済みの機体がある状態で始める。再読み込みでは、画面での変更を残す */
+export const withDesigns = (page: Page, designs: Design[]) => page.addInitScript((items) => {
+  if (sessionStorage.getItem('designs')) return;
+  sessionStorage.setItem('designs', '1');
+  localStorage.setItem('birdman.designs', JSON.stringify({ schema: 1, items }));
+}, designs);
+/** 端末に保存された機体 */
+export const savedDesigns = (page: Page): Promise<Design[]> =>
+  page.evaluate(() => (JSON.parse(localStorage.getItem('birdman.designs') ?? '{"items":[]}') as { items: Design[] }).items);
+/** 発進の画面から発進する。発進後は時間を止める */
+export async function launch(page: Page, method: Method): Promise<void> {
+  await id(page, `method-${method}`).click();
+  await page.evaluate(() => window.__birdman!.setTimeScale(0));
+  await id(page, 'launch').click();
+  await expect(id(page, 'flight-view')).toBeVisible();
+}
+/** 数値の欄に入力して確定する */
+export async function enter(page: Page, name: string, value: number): Promise<void> {
+  await id(page, name).fill(String(value));
+  await id(page, name).blur();
+}
+export const numberIn = async (page: Page, name: string): Promise<number> => Number.parseFloat((await id(page, name).textContent())!.replace(/^[^\d-]*/, ''));
+
+/** 設計画面で作れる寸法の機体。既定の限界のままで、肩のけがと翼の破損が起きる */
+export const bigArms: Design = { ...structuredClone(SAMPLE_ARM), id: 'big-arms', name: '大きな羽' };
+for (const p of bigArms.parts) if (p.id.startsWith('feather')) Object.assign(p, { span: 3, chord: 0.6, material: 'carbon' });
+export const weakWing: Design = { ...structuredClone(SAMPLE_GLIDER), id: 'weak', name: '弱い翼', parts: structuredClone(SAMPLE_GLIDER.parts).filter((p) => p.id !== 'brace-left') };
+Object.assign(weakWing.parts.find((p) => p.id === 'wing')!, { material: 'foam' });

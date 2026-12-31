@@ -1,10 +1,10 @@
-// 段階 1（滑空機で 1 回のフライト）の受け入れテスト。
+// 段階 1（滑空機で 1 回のフライト）の受け入れテスト。AC-1-08 は AC-7-02 に置き換わった（stage7.test.ts）。
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { FlightInput } from '../../src/app/input';
 import { FlightSession } from '../../src/app/session';
-import { SAMPLES, SAMPLE_GLIDER, SAMPLE_PROP } from '../../src/core/design/samples';
+import { SAMPLE_GLIDER, SAMPLE_PROP } from '../../src/core/design/samples';
 import { quatFromAxisAngle, vec } from '../../src/core/math';
 import { createSimulation, levelStart } from '../../src/core/physics/sim';
 import { TUNING } from '../../src/core/tuning';
@@ -45,15 +45,6 @@ test('AC-1-05 機首上げで無操作より機首が上がり、機首下げで
     const pitch = (p: number) => pitchOf(run(createSimulation(d, 'push', { start: levelStart(8.9, 100) }), 1.5, { pilot: () => ({ pitch: p }) }));
     expect(pitch(size)).toBeGreaterThan(pitch(0) + 0.5);
     expect(pitch(-size)).toBeLessThan(pitch(0) - 0.5);
-  }
-});
-
-test('AC-1-08 距離は、発進地点から着水地点までの水平の直線距離と 0.1 m 以内で一致する', () => {
-  for (const d of SAMPLES) for (const turn of [0, 0.4, -1]) {
-    const sim = flight(d, 'push', { pilot: () => ({ turn }) });
-    const { position, distance } = sim.result!;
-    expect(Math.abs(distance - Math.sqrt(position.x ** 2 + position.z ** 2))).toBeLessThan(0.1);
-    expect(sim.state.distance).toBe(distance);
   }
 });
 

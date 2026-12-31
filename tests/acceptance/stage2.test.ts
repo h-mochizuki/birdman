@@ -150,23 +150,50 @@ describe('体重移動', () => {
     expect(drag({ x: 0, z: 0.08 })).toBeGreaterThan(drag({ x: 0, z: 0 }) + 0.1);
     expect(drag({ x: 0.08, z: 0 })).toBeGreaterThan(drag({ x: 0, z: 0 }) + 0.1);
   });
-  test.each(NO_RUDDER)('AC-2-09 %s: 機首が、無操作と比べて操作した上下へ動く', (_, d) => {
-    for (const m of METHODS) {
-      const pitches = (pitch: number) => {
-        const out: number[] = [];
-        flight(d, m, { pilot: () => ({ pitch }), each: (s) => { if (s.phase === 'flight') out.push(pitchOf(s)); } });
-        return out;
-      };
-      const [up, none, down] = [pitches(1), pitches(0), pitches(-1)];
-      const at = Math.min(120, up.length - 1, none.length - 1, down.length - 1);
-      expect(up[at]!, m).toBeGreaterThan(none[at]!);
-      expect(down[at]!, m).toBeLessThan(none[at]!);
+  /** 発進台を離れてからの、1 刻みごとの機首の上下、方位（1 周しても 0 に戻さない）、傾き。操作は離れた時に始める */
+  const attitudes = (d: Design, m: LaunchMethod, c: { pitch?: number; turn?: number }) => {
+    const out: { pitch: number; heading: number; roll: number }[] = [];
+    flight(d, m, { pilot: (s) => (s.phase === 'flight' ? c : {}), each: (s) => {
+      if (s.phase === 'launch') return;
+      const last = out.at(-1)?.heading ?? 0;
+      out.push({ pitch: pitchOf(s), roll: rollOf(s), heading: last + ((((heading(s) - last + 180) % 360) + 360) % 360) - 180 });
+    } });
+    return out;
+  };
+  /** 無操作との差。操作した側を正とする */
+  const versusIdle = (d: Design, m: LaunchMethod, axis: 'pitch' | 'turn', sign: 1 | -1, key: 'pitch' | 'heading' | 'roll') => {
+    const [a, b] = [attitudes(d, m, { [axis]: sign }), attitudes(d, m, {})];
+    return a.slice(0, Math.min(a.length, b.length)).map((x, i) => (x[key] - b[i]![key]) * sign);
+  };
+  /** 最後に操作した側へ変わった刻み。ここから着水までは、操作した側を向き続けている */
+  const settledAt = (swing: number[]): number => swing.reduce((at, x, i) => (x <= 0 ? i + 1 : at), 0);
+  /** 逆振れと期限の判定。turnedAt は、操作した側へ向いた秒 */
+  const checkSwing = (swing: number[], turnedAt: number, name: string): void => {
+    const reverse = Math.max(0, ...swing.slice(0, turnedAt * 120).map((x) => -x));
+    expect(reverse, `${name} 逆振れ`).toBeLessThanOrEqual(1);
+    expect(turnedAt, `${name} 期限（逆振れ ${reverse.toFixed(2)} 度）`).toBeLessThanOrEqual(reverse <= 0.5 ? 10 : 5);
+  };
+  const CASES = NO_RUDDER.flatMap(([name, d]) => METHODS.map((m) => [name, m, d] as const));
+  test.each(CASES)('AC-2-09 %s、%s: 上下の操作で、期限までに機首が操作した側へ向く', (name, m, d) => {
+    for (const sign of [1, -1] as const) {
+      const swing = versusIdle(d, m, 'pitch', sign, 'pitch');
+      const first = swing.findIndex((x) => x > 0);
+      expect(first, `${name} ${sign}`).toBeGreaterThanOrEqual(0);
+      checkSwing(swing, first / 120, `${name} ${sign}`);
     }
   });
-  test.each(NO_RUDDER)('AC-2-09 %s: 右へ操作し続けると、着水の時には機首が無操作より右を向いている', (_, d) => {
-    for (const m of METHODS) {
-      const end = (turn: number) => heading(flight(d, m, { pilot: () => ({ turn }) }).state);
-      expect(end(1) - end(0), m).toBeGreaterThan(0);
+  test.each(CASES)('AC-2-09 %s、%s: 左右の操作で、期限までに機首が操作した側へ向き、着水まで保つ', (name, m, d) => {
+    for (const sign of [1, -1] as const) {
+      const swing = versusIdle(d, m, 'turn', sign, 'heading');
+      expect(swing.at(-1)!, `${name} ${sign} 着水時`).toBeGreaterThan(0);
+      checkSwing(swing, settledAt(swing) / 120, `${name} ${sign}`);
+    }
+  });
+  test.each(CASES)('AC-2-09 %s、%s: 左右の操作で、機体が操作した側へ傾く', (name, m, d) => {
+    for (const sign of [1, -1] as const) {
+      const roll = versusIdle(d, m, 'turn', sign, 'roll');
+      const turned = settledAt(versusIdle(d, m, 'turn', sign, 'heading'));
+      for (let i = 60; i <= Math.max(60, turned); i++) expect(roll[i]!, `${name} ${sign} ${(i / 120).toFixed(2)} 秒`).toBeGreaterThan(0);
     }
   });
 

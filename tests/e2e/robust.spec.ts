@@ -1,5 +1,5 @@
 // 乱暴な操作、非表示からの復帰、壊れた保存データ。
-import { advance, angles, expect, id, land, open, state, takeOff, test } from './helpers';
+import { advance, angles, expect, id, land, open, savedDesigns, state, takeOff, test } from './helpers';
 
 test('押し続けと連打をしても、着水まで進み、結果が出る', async ({ page }) => {
   await open(page);
@@ -106,4 +106,28 @@ test('発進の連打、中断、再挑戦を繰り返しても、画面が 1 �
     await expect(page.locator('main')).toHaveCount(1);
     await expect(id(page, 'to-launch')).toBeVisible();
   }
+});
+
+test('2 つのタブで開いていても、片方で保存した機体と、高いほうの自己記録が消えない', async ({ page, context }) => {
+  const other = await context.newPage();
+  await open(page);
+  await open(other);
+  for (const [p, name] of [[page, 'タブ A の機体'], [other, 'タブ B の機体']] as const) {
+    await p.bringToFront();
+    await id(p, 'new-design').click();
+    await id(p, 'tab-check').click();
+    await id(p, 'field-name').fill(name);
+    await id(p, 'save').click();
+    await expect(id(p, 'editor-message')).toContainText('保存しました');
+    await id(p, 'to-home').click();
+  }
+  await page.bringToFront();
+  await takeOff(page, 'glider', 'push');
+  const best = await land(page);
+  await other.bringToFront();
+  await takeOff(other, 'body', 'push');
+  await land(other);
+  await other.reload();
+  await expect.soft(id(other, 'best')).toHaveText(`${best.toFixed(1)} m`);
+  expect((await savedDesigns(other)).map((d) => d.name).sort()).toEqual(['タブ A の機体', 'タブ B の機体']);
 });

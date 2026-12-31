@@ -46,7 +46,8 @@ test('AC-0-02 水平、背面、真上、真下、横倒しから 10 秒間、�
     quatFromAxisAngle(vec(1, 0, 0), -Math.PI / 2), quatFromAxisAngle(vec(0, 0, 1), Math.PI / 2), quatFromAxisAngle(vec(0, 0, 1), -Math.PI / 2),
   ];
   for (const d of SAMPLES) for (const q of poses) for (const v of [0, 9, 25]) {
-    const sim = createSimulation(d, 'push', { start: { ...levelStart(v, 900), q } });
+    // 段階 0 は物理の計算だけを見る。高い所から落とすため、段階 5 の破損とリタイアは止める
+    const sim = createSimulation(d, 'push', { start: { ...levelStart(v, 900), q }, effects: { damage: false } });
     run(sim, 10, { each: (s) => {
       const n = [s.position, s.velocity, s.omega].flatMap((p) => [p.x, p.y, p.z]).concat(s.q.x, s.q.y, s.q.z, s.q.w);
       if (!n.every(Number.isFinite)) throw new Error('有限でない値');
@@ -187,7 +188,7 @@ describe('AC-0-10 宙返りと背面', () => {
   });
   test('AC-0-10 背面から始めても着水まで計算が続く', () => {
     for (const d of SAMPLES) {
-      const sim = createSimulation(d, 'push', { start: { ...levelStart(10, 60), q: quatFromAxisAngle(vec(0, 0, 1), Math.PI) } });
+      const sim = createSimulation(d, 'push', { start: { ...levelStart(10, 60), q: quatFromAxisAngle(vec(0, 0, 1), Math.PI) }, effects: { damage: false } });
       run(sim, 300);
       expect(sim.result?.outcome).toBe('landed');
       expect(Number.isFinite(sim.result!.distance)).toBe(true);
