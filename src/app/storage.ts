@@ -1,0 +1,63 @@
+// 端末内への保存（docs/design.md 5.2）。読めないデータは退避し、初期値で続ける。
+import type { BestRecord } from '../core/records';
+
+export interface Settings { schema: 1; invertPitch: boolean; wind: boolean; quality: 'auto' | 'high' | 'low' }
+export const DEFAULT_SETTINGS: Settings = { schema: 1, invertPitch: false, wind: true, quality: 'auto' };
+const RECORDS = 'birdman.records';
+const SETTINGS = 'birdman.settings';
+
+type Store = Pick<Storage, 'getItem' | 'setItem'>;
+type Obj = Record<string, unknown>;
+
+export class AppStorage {
+  /** 利用者に 1 回だけ知らせる文 */
+  readonly notices: string[] = [];
+  constructor(private readonly store: Store | null) {}
+
+  private read<T>(key: string, parse: (v: Obj) => T | undefined): T | undefined {
+    let raw: string | null = null;
+    try { raw = this.store?.getItem(key) ?? null; } catch { return undefined; }
+    if (raw === null) return undefined;
+    try {
+      const v: unknown = JSON.parse(raw);
+      const parsed = typeof v === 'object' && v !== null && (v as Obj).schema === 1 ? parse(v as Obj) : undefined;
+      if (parsed !== undefined) return parsed;
+    } catch { /* 下で退避する */ }
+    this.notices.push('保存データの一部を読めなかったため、初期値で始めます。');
+    try { this.store?.setItem(`${key}.broken`, raw); } catch { /* 退避できなくても続ける */ }
+    return undefined;
+  }
+  private write(key: string, value: unknown): void {
+    try {
+      if (!this.store) throw new Error('保存先がありません');
+      this.store.setItem(key, JSON.stringify(value));
+    } catch {
+      const text = '端末に保存できませんでした。このまま遊べますが、記録は残りません。';
+      if (!this.notices.includes(text)) this.notices.push(text);
+    }
+  }
+
+  loadBest(): BestRecord | null {
+    return this.read<{ best: BestRecord | null }>(RECORDS, (v) => {
+      if (v.best === null) return { best: null };
+      const b = v.best as Partial<BestRecord> | undefined;
+      const ok = typeof b === 'object' && typeof b.distance === 'number' && Number.isFinite(b.distance) && b.distance >= 0
+        && typeof b.designName === 'string' && typeof b.date === 'string' && ['run', 'push', 'catapult'].includes(b.method as string);
+      return ok ? { best: b as BestRecord } : undefined;
+    })?.best ?? null;
+  }
+  saveBest(best: BestRecord | null): void { this.write(RECORDS, { schema: 1, best }); }
+
+  loadSettings(): Settings {
+    return this.read<Settings>(SETTINGS, (v) =>
+      (typeof v.invertPitch === 'boolean' && typeof v.wind === 'boolean' && ['auto', 'high', 'low'].includes(v.quality as string)
+        ? { schema: 1, invertPitch: v.invertPitch, wind: v.wind, quality: v.quality as Settings['quality'] } : undefined))
+      ?? { ...DEFAULT_SETTINGS };
+  }
+  saveSettings(s: Settings): void { this.write(SETTINGS, s); }
+}
+
+/** 保存が禁止された環境では null を返す */
+export const browserStore = (): Store | null => {
+  try { return window.localStorage; } catch { return null; }
+};

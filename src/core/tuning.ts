@@ -1,0 +1,127 @@
+// 調整する数値を 1 か所に集める。計算には引数で渡し、このオブジェクト自体は変えない。
+import { AIRFOILS, MATERIALS } from './design/catalog';
+import type { Vec3 } from './math';
+
+export type DeepPartial<T> = T extends (...a: never[]) => unknown
+  ? T
+  : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
+
+const xy = (x: number, z: number): { x: number; z: number } => ({ x, z });
+const cda = (front: number, vertical: number, side: number): Vec3 => ({ x: side, y: vertical, z: front });
+
+const VALUES = {
+  env: { rho: 1.2, g: 9.8, maxWind: 3 },
+  sim: { dt: 1 / 120, substepTarget: 0.5, maxSubsteps: 8 },
+  rules: {
+    turnDistance: 500,
+    /** リタイアしたフライトの距離を自己記録に含めるか */
+    recordRetired: false,
+    maxFlightTime: 900,
+  },
+  aero: {
+    /** 揚力傾斜 a = liftSlope·AR/(AR+2) */
+    liftSlope: 5.9,
+    oswald: 0.9,
+    c90: 1.6,
+    stallWidthDeg: 6,
+    wingSections: 8,
+    tailSections: 3,
+    finSections: 4,
+    frameCn: 0.6,
+    wireCn: 1.1,
+    axialCd: 0.2,
+    groundMinHeight: 0.02,
+  },
+  launch: {
+    height: 10,
+    runway: 10,
+    mu: 0.1,
+    muWheel: 0.02,
+    run: { force: 450, maxSpeed: 9 },
+    push: { force: 700, maxSpeed: 12 },
+    catapult: { accel: 15, maxSpeed: 11 },
+    /** 台の面の、基準点からの高さ */
+    deckBelow: 0.95,
+    transitionTime: 1.5,
+  },
+  pilot: {
+    mass: { head: 4.8, torso: 30, arm: 3, leg: 9.6 },
+    /** 箱の寸法（左右、厚み、長手方向） */
+    box: {
+      head: { w: 0.2, t: 0.2, l: 0.2 },
+      torso: { w: 0.35, t: 0.25, l: 0.6 },
+      arm: { w: 0.1, t: 0.1, l: 0.6 },
+      leg: { w: 0.14, t: 0.14, l: 0.85 },
+    },
+    shiftMax: { prone: xy(0.12, 0.15), sit: xy(0.08, 0.08), legsDown: xy(0.15, 0.18) },
+    shiftRate: 0.15,
+    /** 体重移動に伴う手足の抵抗面積（縦、左右） */
+    limbCdA: 0.04,
+    limbCdASide: 0.1,
+    cda: {
+      prone: { head: cda(0.03, 0.04, 0.04), torso: cda(0.05, 0.45, 0.25), arm: cda(0.015, 0.06, 0.05), leg: cda(0.02, 0.16, 0.14) },
+      sit: { head: cda(0.03, 0.04, 0.04), torso: cda(0.1, 0.15, 0.2), arm: cda(0.02, 0.04, 0.05), leg: cda(0.02, 0.12, 0.12) },
+      legsDown: { head: cda(0.03, 0.04, 0.04), torso: cda(0.05, 0.45, 0.25), arm: cda(0.015, 0.06, 0.05), leg: cda(0.1, 0.03, 0.14) },
+      run: { head: cda(0.04, 0.03, 0.04), torso: cda(0.35, 0.06, 0.2), arm: cda(0.05, 0.02, 0.05), leg: cda(0.12, 0.02, 0.12) },
+    },
+  },
+  control: { rateDeg: 40 },
+  arm: { flapTime: 0.5, flapDeg: 50, collapseRateDeg: 90, collapseDeg: 80 },
+  pedal: {
+    maxHz: 2.5,
+    firstInterval: 1,
+    stopAfter: 1.2,
+    /** これより長く休んだ後の 1 回目は、漕ぎ始めとみなす */
+    restartAfter: 2.4,
+    lag: 0.3,
+    torqueGain: 100,
+    maxTorque: 90,
+    rhythmGain: 0.3,
+  },
+  prop: { inertia: 1 },
+  transmission: {
+    chain: { name: 'チェーン', efficiency: 0.95, mass: 0.5, massPerM: 0.35, limit: 130 },
+    belt: { name: 'ベルト', efficiency: 0.9, mass: 0.3, massPerM: 0.15, limit: 75 },
+    shaft: { name: 'シャフトとギア', efficiency: 0.93, mass: 1.2, massPerM: 0.6, limit: 120 },
+  },
+  stamina: {
+    pedal: 0.55, pedalRefPower: 360, pedalExponent: 2.5, rhythm: 2,
+    control: 0.25, shift: 0.8, armSupport: 2, flap: 0.8,
+    recover: 0.4, recoverDelay: 1, recoverMax: 15,
+  },
+  limits: { neck: 470, spine: 4700, shoulder: 220, hip: 300 },
+  loadLag: 0.1,
+  parts: {
+    pedalMass: 2, propMass: 0.18, wheelMass: 0.3, wheelMassPerR: 2, floatDensity: 30,
+    controlMass: 0.1, controlDensity: 0.3, wireDensity: 7800,
+    driveCdA: 0.01, instrumentCdA: 0.002, yawStringCdA: 0.0002,
+    instrumentMass: { altimeter: 0.15, attitude: 0.25, airspeed: 0.15, yawString: 0.005 },
+  },
+  materials: MATERIALS,
+  airfoils: AIRFOILS,
+};
+
+export type Tuning = typeof VALUES;
+
+const deepFreeze = <T>(o: T): T => {
+  if (o && typeof o === 'object' && !Object.isFrozen(o)) {
+    Object.freeze(o);
+    Object.values(o).forEach(deepFreeze);
+  }
+  return o;
+};
+export const TUNING: Tuning = deepFreeze(VALUES);
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const merge = (base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> => {
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;
+    const b = base[k];
+    out[k] = isObject(b) && isObject(v) ? merge(b, v) : v;
+  }
+  return out;
+};
+/** 一部の値だけを差し替えた調整値を作る */
+export const makeTuning = (patch?: DeepPartial<Tuning>): Tuning =>
+  patch ? (merge(TUNING as unknown as Record<string, unknown>, patch as Record<string, unknown>) as unknown as Tuning) : TUNING;

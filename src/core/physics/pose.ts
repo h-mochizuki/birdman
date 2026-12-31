@@ -1,0 +1,129 @@
+// 姿勢、体重移動、腕の角度に合わせて、要素の位置を変える。
+import {
+  DEG, type Vec3, add, cross, lerpVec, quatFromAxisAngle, rotate, smoothstep, sub, vec,
+} from '../math';
+import {
+  type ContactPoint, type CraftModel, type DragElement, type WingInfo, type WingSection, bodyMassElement,
+} from '../design/build';
+import type { Segment } from '../design/types';
+import { type MassElement, type MassProperties, massProperties } from './mass';
+import { SEGMENTS, segmentKind, shoulderPosition } from './pilot';
+
+export interface PoseState {
+  /** 0 は走る姿勢、1 は飛行姿勢 */
+  postureBlend: number;
+  bodyShift: { x: number; z: number };
+  /** 腕の角度（度、上が正）と、その速さ（度/秒） */
+  armAngle: number;
+  armRate: number;
+}
+export const FLIGHT_POSE: PoseState = { postureBlend: 1, bodyShift: { x: 0, z: 0 }, armAngle: 0, armRate: 0 };
+
+export interface PosedSection extends WingSection { velocity: Vec3 }
+export interface PosedDrag extends DragElement { velocity: Vec3 }
+export interface PosedCraft {
+  model: CraftModel;
+  sections: PosedSection[];
+  drags: PosedDrag[];
+  contacts: ContactPoint[];
+  masses: MassElement[];
+  props: CraftModel['props'];
+  wings: WingInfo[];
+  mass: MassProperties;
+}
+export interface SegmentTransform {
+  point(p: Vec3): Vec3;
+  direction(d: Vec3): Vec3;
+  velocity(transformed: Vec3): Vec3;
+}
+const ZERO = vec();
+const AXES: [Vec3, Vec3, Vec3] = [vec(1, 0, 0), vec(0, 1, 0), vec(0, 0, 1)];
+
+/** 飛行姿勢で書かれた位置を、いまの部位の位置へ移す変換 */
+export function segmentTransforms(model: CraftModel, pose: PoseState): Record<Segment, SegmentTransform> {
+  const blend = smoothstep(pose.postureBlend);
+  const out = {} as Record<Segment, SegmentTransform>;
+  SEGMENTS.forEach((segment, i) => {
+    const b = model.body[i]!;
+    const base = sub(lerpVec(b.run.center, b.flight.center, blend), b.flight.center);
+    if (segmentKind(segment) !== 'arm') {
+      const offset = add(base, vec(pose.bodyShift.x, 0, pose.bodyShift.z));
+      out[segment] = { point: (p) => add(p, offset), direction: (d) => d, velocity: () => ZERO };
+      return;
+    }
+    const left = segment === 'armL';
+    const sign = left ? -1 : 1;
+    const shoulder = lerpVec(shoulderPosition('run', left), shoulderPosition(model.posture, left), blend);
+    const q = quatFromAxisAngle(AXES[2], sign * pose.armAngle * DEG);
+    const w = vec(0, 0, sign * pose.armRate * DEG);
+    out[segment] = {
+      point: (p) => add(shoulder, rotate(q, sub(add(p, base), shoulder))),
+      direction: (d) => rotate(q, d),
+      velocity: (p) => (pose.armRate === 0 ? ZERO : cross(w, sub(p, shoulder))),
+    };
+  });
+  return out;
+}
+
+export function poseCraft(model: CraftModel, pose: PoseState = FLIGHT_POSE): PosedCraft {
+  const tf = segmentTransforms(model, pose);
+  const blend = smoothstep(pose.postureBlend);
+  const masses: MassElement[] = [];
+  const drags: PosedDrag[] = [];
+  const contacts: ContactPoint[] = [];
+
+  for (const b of model.body) {
+    const t = tf[b.segment];
+    const center = t.point(b.flight.center);
+    const axis = t.direction(lerpVec(b.run.axis, b.flight.axis, blend));
+    masses.push(bodyMassElement(b, center, axis));
+    drags.push({
+      partId: null, unit: 'whole', segment: b.segment, pos: center, axes: AXES,
+      cda: lerpVec(b.run.cda, b.flight.cda, blend), velocity: t.velocity(center),
+    });
+    const half = b.box.l / 2;
+    for (const s of [-half, half]) {
+      contacts.push({
+        partId: null, unit: 'whole', segment: b.segment,
+        pos: add(center, vec(axis.x * s, axis.y * s, axis.z * s)),
+      });
+    }
+  }
+  // 体重移動に伴って伸ばした手足の抵抗。動いた量に比例させる
+  const max = model.tuning.pilot.shiftMax[model.posture];
+  const limb = (share: number, pos: Vec3, vertical: boolean): void => {
+    if (share <= 1e-6) return;
+    const s = (vertical ? model.tuning.pilot.limbCdA : model.tuning.pilot.limbCdASide) * share;
+    drags.push({
+      partId: null, unit: 'whole', segment: null, pos, axes: AXES, cda: vec(0, vertical ? s : 0, s), velocity: ZERO,
+    });
+  };
+  const fz = pose.bodyShift.z / max.z;
+  const fx = pose.bodyShift.x / max.x;
+  limb(Math.abs(fz), fz > 0 ? vec(0, 0.4, -0.5) : vec(0, -0.4, 0.5), true);
+  limb(Math.abs(fx), vec(fx > 0 ? 0.7 : -0.7, 0, 0), false);
+
+  for (const m of model.masses) masses.push(m.segment ? { ...m, pos: tf[m.segment].point(m.pos) } : m);
+  for (const d of model.drags) {
+    if (!d.segment) { drags.push({ ...d, velocity: ZERO }); continue; }
+    const t = tf[d.segment];
+    const pos = t.point(d.pos);
+    drags.push({
+      ...d, pos, axes: [t.direction(d.axes[0]), t.direction(d.axes[1]), t.direction(d.axes[2])], velocity: t.velocity(pos),
+    });
+  }
+  for (const c of model.contacts) contacts.push(c.segment ? { ...c, pos: tf[c.segment].point(c.pos) } : c);
+  const sections = model.sections.map((s): PosedSection => {
+    if (!s.segment) return { ...s, velocity: ZERO };
+    const t = tf[s.segment];
+    const pos = t.point(s.pos);
+    return { ...s, pos, a: t.direction(s.a), n: t.direction(s.n), velocity: t.velocity(pos) };
+  });
+  const props = model.props.map((p) => (p.segment ? { ...p, pos: tf[p.segment].point(p.pos) } : p));
+  const wings = model.wings.map((w): WingInfo => {
+    if (!w.segment) return w;
+    const t = tf[w.segment];
+    return { ...w, root: t.point(w.root), normal: t.direction(w.normal), spanAxis: t.direction(w.spanAxis) };
+  });
+  return { model, sections, drags, contacts, masses, props, wings, mass: massProperties(masses) };
+}

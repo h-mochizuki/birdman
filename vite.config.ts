@@ -1,0 +1,11 @@
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  base: './',
+  build: { target: 'es2022', chunkSizeWarningLimit: 900 },
+  test: {
+    include: ['tests/unit/**/*.test.ts', 'tests/acceptance/**/*.test.ts'],
+    environment: 'node',
+    testTimeout: 30000,
+  },
+});

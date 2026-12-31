@@ -1,0 +1,53 @@
+// 画面どうしが共有する状態と、画面の移動。
+import type { SimOptions } from '../core/physics/sim';
+import type { Design, LaunchMethod } from '../core/design/types';
+import { type Vec3, vec } from '../core/math';
+import type { BestRecord } from '../core/records';
+import type { FlightSession } from '../app/session';
+import type { AppStorage, Settings } from '../app/storage';
+import type { Stage } from '../render/scene';
+
+export interface AppContext {
+  readonly stage: Stage;
+  readonly storage: AppStorage;
+  settings: Settings;
+  best: BestRecord | null;
+  design: Design;
+  method: LaunchMethod;
+  wind: Vec3;
+  /** 自動テストが次の発進に使う指定 */
+  testOptions: Pick<SimOptions, 'wind' | 'tuning' | 'effects'>;
+  timeScale: number;
+  /** 操作の説明を出したか */
+  helped: boolean;
+  goHome(): void;
+  goLaunch(): void;
+  goFlight(): void;
+  goResult(session: FlightSession): void;
+  goSettings(): void;
+}
+
+export const METHODS: readonly { id: LaunchMethod; name: string; note: string }[] = [
+  { id: 'run', name: '自走', note: '自分の脚で走って飛び立つ。離陸はゆっくり' },
+  { id: 'push', name: '押し出し', note: '補助者が機体を押して送り出す' },
+  { id: 'catapult', name: 'カタパルト', note: '装置で一気に射出する。負荷が大きい' },
+];
+export const methodName = (id: LaunchMethod): string => METHODS.find((m) => m.id === id)!.name;
+
+/** 0〜2 m/s の弱い風を、向きも含めて選ぶ */
+export const randomWind = (enabled: boolean): Vec3 => {
+  if (!enabled) return vec();
+  const angle = Math.random() * Math.PI * 2;
+  const speed = Math.random() * 2;
+  return vec(Math.sin(angle) * speed, 0, Math.cos(angle) * speed);
+};
+/** 前方（−Z）へ進む機体から見た風 */
+export const windText = (w: Vec3): string => {
+  const speed = Math.hypot(w.x, w.z);
+  if (speed < 0.05) return '無風';
+  const along = Math.abs(w.z) > speed * 0.38 ? (w.z > 0 ? '向かい風' : '追い風') : '';
+  const across = Math.abs(w.x) > speed * 0.38 ? (w.x > 0 ? '左から' : '右から') : '';
+  return `${across && along ? `${across}の${along}` : along || `${across}の横風`} ${speed.toFixed(1)} m/s`;
+};
+/** 風が吹いていく向きを、画面上（上が前方）の角度にする */
+export const windAngle = (w: Vec3): number => (Math.atan2(w.x, -w.z) * 180) / Math.PI;

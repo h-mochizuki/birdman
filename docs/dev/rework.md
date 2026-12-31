@@ -6,3 +6,4 @@
 |---|---|---|---|---|---|
 | 1 | 確認（まとめ役） | 要件定義 | Q7 で、車輪とフロートを「重量と空気抵抗だけ」と仮置きしていたが、ユーザーの回答は「発進と着水にも効果を持たせる」だった | 要件定義書と受け入れ基準を修正する | [003](handoffs/003-lead-to-requirements-answers.md)、[004](handoffs/004-requirements-to-lead-answers.md)（完了） |
 | 2 | 設計（ユーザーの指摘） | 要件定義、設計 | 折り返しの通過とみなす横の範囲が要件になく、設計で「問わない」としたため、目印を目指す必要がなかった。まとめ役の確認でも見落とした | 目印から左右 50 m 以内を条件とし、要件、受け入れ基準、設計を修正する | [009](handoffs/009-lead-to-requirements-turn.md)、[010](handoffs/010-requirements-to-lead-turn.md)、[011](handoffs/011-designer-to-lead-turn.md)（文書は完了。実装は段階 7） |
+| 3 | 実装（段階 0〜3） | 設計 | 手計算のつり合いが実際の計算とずれ、尾翼の角度、上反角などを変えた。タップを数える時刻なども、実装できる形に変えた | 実装を正として設計書を直す。折り返しの旋回で高度を失う問題の対処も設計する | [008](handoffs/008-implementer-to-lead-stage0-3.md)、[013](handoffs/013-lead-to-designer-feedback.md) |

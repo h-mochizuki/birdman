@@ -1,0 +1,57 @@
+// 操縦者の体の形（docs/design.md 9.1）。右を正とし、左は x を反転する。
+import { type Vec3, lerpVec, normalize, sub, vec } from '../math';
+import type { Posture, Segment } from '../design/types';
+import type { Tuning } from '../tuning';
+
+export type BodyShape = Posture | 'run';
+export const SEGMENTS: readonly Segment[] = ['head', 'torso', 'armL', 'armR', 'legL', 'legR'];
+
+interface ShapeData { head: Vec3; torso: Vec3; arm: Vec3; leg: Vec3; shoulder: Vec3; eye: Vec3 }
+const SHAPES: Record<BodyShape, ShapeData> = {
+  prone: {
+    head: vec(0, 0.05, -0.72), torso: vec(0, 0, -0.3), arm: vec(0.25, -0.05, -0.35), leg: vec(0.1, 0, 0.45),
+    shoulder: vec(0.2, 0, -0.35), eye: vec(0, 0.1, -0.85),
+  },
+  sit: {
+    head: vec(0, 0.72, 0.12), torso: vec(0, 0.28, 0.1), arm: vec(0.25, 0.2, -0.1), leg: vec(0.12, -0.05, -0.42),
+    shoulder: vec(0.2, 0.45, 0.08), eye: vec(0, 0.78, -0.02),
+  },
+  legsDown: {
+    head: vec(0, 0.36, -0.62), torso: vec(0, 0.12, -0.26), arm: vec(0.25, 0.1, -0.35), leg: vec(0.1, -0.42, 0.08),
+    shoulder: vec(0.2, 0.25, -0.42), eye: vec(0, 0.44, -0.72),
+  },
+  run: {
+    head: vec(0, 0.72, -0.25), torso: vec(0, 0.28, -0.12), arm: vec(0.25, 0.22, -0.15), leg: vec(0.1, -0.45, 0),
+    shoulder: vec(0.2, 0.5, -0.2), eye: vec(0, 0.8, -0.35),
+  },
+};
+const HIP = vec(0.1, 0, 0);
+
+const isLeft = (s: Segment): boolean => s === 'armL' || s === 'legL';
+export const segmentKind = (s: Segment): 'head' | 'torso' | 'arm' | 'leg' =>
+  s === 'armL' || s === 'armR' ? 'arm' : s === 'legL' || s === 'legR' ? 'leg' : s;
+/** 必ず新しい値を返す。元の値を返すと、呼び出し側の書き換えで体の形が変わってしまう */
+const mirror = (p: Vec3, left: boolean): Vec3 => vec(left ? -p.x : p.x, p.y, p.z);
+
+export const shoulderPosition = (shape: BodyShape, left: boolean): Vec3 => mirror(SHAPES[shape].shoulder, left);
+export const hipPosition = (left: boolean): Vec3 => mirror(HIP, left);
+export const eyePosition = (posture: Posture, blend: number): Vec3 =>
+  lerpVec(SHAPES.run.eye, SHAPES[posture].eye, blend);
+
+/** 1 つの姿勢での部位の中心、長手方向、抵抗面積。armOut は腕を横へ伸ばした状態 */
+export const segmentShape = (
+  shape: BodyShape, segment: Segment, armOut: boolean, tuning: Tuning,
+): { center: Vec3; axis: Vec3; cda: Vec3 } => {
+  const data = SHAPES[shape];
+  const kind = segmentKind(segment);
+  const left = isLeft(segment);
+  const cda = tuning.pilot.cda[shape][kind];
+  if (kind === 'arm' && armOut) {
+    const center = mirror(vec(0.5, data.shoulder.y, data.shoulder.z), left);
+    return { center, axis: vec(left ? -1 : 1, 0, 0), cda };
+  }
+  const center = mirror(data[kind], left);
+  const root = kind === 'arm' ? shoulderPosition(shape, left) : kind === 'leg' ? hipPosition(left) : vec();
+  const axis = kind === 'head' ? vec(0, 1, 0) : normalize(sub(center, root));
+  return { center, axis, cda };
+};
