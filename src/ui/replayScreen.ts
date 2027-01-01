@@ -3,6 +3,7 @@ import { buildCraft } from '../core/design/build';
 import { instrumentText, instrumentValues, readableInstruments } from '../core/instruments';
 import { applyDamage } from '../core/physics/loads';
 import { OperationLog } from '../core/operation';
+import { airOf, cuesBetween, replayCues, schedule } from '../core/sound/cues';
 import { type Replay, type ReplayFrame, ReplayPlayer } from '../core/replay';
 import { attitudeDeg, clamp, DEG } from '../core/math';
 import { type ViewCamera, pilotCamera } from '../core/view';
@@ -41,6 +42,7 @@ export const replayScreen = (ctx: AppContext, replay: Replay, back: () => void):
 
   const operations = replay.operation ? OperationLog.unpack(replay.operation.data, replay.operation.count) : null;
   const operation = operationPanel(design, replay.operation?.invertPitch ?? false);
+  const cues = replayCues(replay, operations, player);
   let placed = 0;
   const info = flightInfo(design);
   const clock = el('span', { class: 'clock', testid: 'replay-time' });
@@ -51,10 +53,14 @@ export const replayScreen = (ctx: AppContext, replay: Replay, back: () => void):
     time = t > player.endTime - 0.011 ? player.endTime : Math.max(0, t);
     frame = player.at(time);
   };
-  seek.addEventListener('input', () => { move(seek.valueAsNumber); heading = null; sync(); });
+  seek.addEventListener('input', () => { move(seek.valueAsNumber); heading = null; ctx.sound.cut(); sync(); });
   const setPlaying = (on: boolean): void => {
     if (on && time >= player.endTime) { move(0); heading = null; }
     playing = on;
+    if (!on) {
+      ctx.sound.cut();
+      ctx.sound.ambience(null);
+    }
     sync();
   };
   const play = button('停止', 'play', () => setPlaying(!playing), 'primary');
@@ -110,6 +116,14 @@ export const replayScreen = (ctx: AppContext, replay: Replay, back: () => void):
     else if (Math.abs(pitch) < 65) heading += Math.atan2(Math.sin(goal - heading), Math.cos(goal - heading)) * (1 - Math.exp(-4 * elapsed));
     return heading;
   };
+  /** from からいまの時刻までの出来事と、環境音を鳴らす。着水の音は、終わりに届いた後も鳴り終わらせる */
+  const makeSound = (from: number, rate: number): void => {
+    const ended = time >= player.endTime;
+    for (const { cue, delay } of schedule(cuesBetween(cues, from, time, ended), rate)) {
+      ctx.sound.play(cue.name, { delay, strength: cue.strength, time: cue.time });
+    }
+    ctx.sound.ambience(ended ? null : airOf(frame));
+  };
   sync();
   return {
     name: 'replay', element,
@@ -127,7 +141,10 @@ export const replayScreen = (ctx: AppContext, replay: Replay, back: () => void):
         avoidDials(design, placed, operation.element, 'left');
       }
       if (playing) {
-        move(time + Math.min(elapsed, 0.25) * SPEEDS[speed]! * ctx.timeScale);
+        const from = time;
+        const rate = SPEEDS[speed]! * ctx.timeScale;
+        move(time + Math.min(elapsed, 0.25) * rate);
+        makeSound(from, rate);
         if (time >= player.endTime) playing = false;
         sync();
       }

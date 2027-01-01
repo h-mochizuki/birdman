@@ -6,6 +6,7 @@ import { effectiveControls } from '../core/physics/control';
 import { buildCraft } from '../core/design/build';
 import { instrumentText, instrumentValues, readableInstruments } from '../core/instruments';
 import { applyDamage } from '../core/physics/loads';
+import { airOf, schedule } from '../core/sound/cues';
 import { makeTuning } from '../core/tuning';
 import type { Screen } from '../app/router';
 import { FlightInput } from '../app/input';
@@ -115,6 +116,15 @@ export const flightScreen = (ctx: AppContext, sample = false): FlightScreen => {
     if (sample) ctx.goSampleEnd(session); else ctx.goResult(session);
   };
   let placed = 0;
+  let counted: number | null = null;
+  /** 進めた分の音を鳴らす。rate は、実時間 1 秒で進む飛行時間 */
+  const makeSound = (rate: number): void => {
+    const n = session.counting;
+    if (n !== counted && n !== null) ctx.sound.play('count');
+    counted = n;
+    for (const { cue, delay } of schedule(session.takeCues(), rate)) ctx.sound.play(cue.name, { delay, strength: cue.strength, time: cue.time });
+    ctx.sound.ambience(airOf(session.frame()));
+  };
   updateHud();
   return {
     name: sample ? 'sample' : 'flight', element, session, view,
@@ -124,10 +134,11 @@ export const flightScreen = (ctx: AppContext, sample = false): FlightScreen => {
       return readableInstruments(ctx.design, ctx.stage.aspect, lost).map((p) => ({ partId: p.id, text: instrumentText(p.kind, instrumentValues(s)) }));
     },
     operation: () => operation?.shown() ?? null,
-    advance: (seconds) => { session.advanceBy(seconds); updateHud(); finish(); },
+    advance: (seconds) => { session.advanceBy(seconds); makeSound(1); updateHud(); finish(); },
     frame: (elapsed, now) => {
       measure(now);
       session.advanceReal(elapsed, now, ctx.timeScale);
+      makeSound(ctx.timeScale);
       updateHud();
       if (placed !== ctx.stage.aspect) {
         placed = ctx.stage.aspect;

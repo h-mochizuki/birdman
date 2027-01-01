@@ -5,6 +5,8 @@ import { copyDesign } from '../core/design/edit';
 import { TURN_DISTANCES } from '../core/course';
 import { vec } from '../core/math';
 import { updateBest } from '../core/records';
+import { SoundEngine, browserEnv } from '../audio/engine';
+import { SOUND } from '../core/sound/config';
 import { makeTuning } from '../core/tuning';
 import { pilotCamera } from '../core/view';
 import { Stage } from '../render/scene';
@@ -43,11 +45,14 @@ const start = (): void => {
   const drafts = new DraftStore(store);
   const router = new Router(uiRoot);
   const replays = new ReplayStore();
+  const sound = new SoundEngine(browserEnv());
   let replay: ReplayScreen | null = null;
-  const show = (screen: Screen): void => {
+  /** keepTail なら、着水や破損の音を、次の画面で鳴り終わらせる */
+  const show = (screen: Screen, keepTail = false): void => {
     if (screen !== replay) replay = null;
     if (screen !== check) check = null;
     router.show(screen);
+    sound.scene(['flight', 'sample', 'replay'].includes(screen.name) ? 'flight' : 'menu', keepTail);
   };
   let flight: FlightScreen | null = null;
   let last: FlightSession | null = null;
@@ -84,14 +89,14 @@ const start = (): void => {
   };
 
   const ctx: AppContext = {
-    stage, storage, replays, drafts, settings: storage.loadSettings(), bests: storage.loadBests(), countdown: countdownSeconds(window.location.search),
+    stage, storage, replays, drafts, sound, settings: storage.loadSettings(), bests: storage.loadBests(), countdown: countdownSeconds(window.location.search),
     design: SAMPLE_GLIDER, designs: storage.loadDesigns(), editor: null, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: new Set(),
     controls: window.matchMedia('(hover: hover) and (pointer: fine)').matches ? 'pc' : 'touch',
     goHome: () => { flight = null; last = null; refresh(); show(homeScreen(ctx)); flushNotices(); },
     goLaunch: () => { flight = null; last = null; show(launchScreen(ctx)); },
     goFlight: () => { flight = flightScreen(ctx); last = flight.session; show(flight); },
     goSample: () => { flight = flightScreen(ctx, true); last = flight.session; show(flight); },
-    goSampleEnd: (session) => { flight = null; show(sampleEndScreen(ctx, session)); },
+    goSampleEnd: (session) => { flight = null; show(sampleEndScreen(ctx, session), true); },
     goResult: (session) => {
       flight = null;
       const info = { id: `replay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, date: new Date().toISOString() };
@@ -109,7 +114,8 @@ const start = (): void => {
           flushNotices();
         });
       }
-      ctx.showResult(session, recorded, after !== before);
+      show(resultScreen(ctx, session, recorded, after !== before), true);
+      if (after !== before) sound.play('best', { delay: SOUND.bestDelay });
       flushNotices();
     },
     showResult: (session, recorded, isNew) => show(resultScreen(ctx, session, recorded, isNew)),
@@ -157,6 +163,7 @@ const start = (): void => {
     isDerived: (id) => !fromScratch.has(id),
   };
   stage.setQuality(ctx.settings.quality);
+  sound.setLevels(ctx.settings.bgm, ctx.settings.sfx);
 
   const fail = (e: unknown): void => {
     console.error(e);
@@ -174,6 +181,7 @@ const start = (): void => {
     gate: () => stage.gate(),
     countdown: () => flight?.session.remaining ?? null,
     operation: () => replay?.operation() ?? flight?.operation() ?? null,
+    sound: () => sound.status(),
     replayState: () => {
       if (!replay) return null;
       const { frame, view } = replay.state();
@@ -199,6 +207,12 @@ const start = (): void => {
   window.addEventListener('pointerdown', (e) => { ctx.controls = e.pointerType === 'mouse' ? 'pc' : 'touch'; }, true);
   window.addEventListener('keydown', () => { ctx.controls = 'pc'; }, true);
 
+  for (const type of ['pointerdown', 'pointerup', 'click', 'keydown']) window.addEventListener(type, () => sound.unlock(), true);
+  document.addEventListener('click', (e) => {
+    const pressed = e.target instanceof Element ? e.target.closest('button') : null;
+    if (pressed && !pressed.disabled) sound.play('button');
+  }, true);
+
   let before = 0;
   const loop = (now: number): void => {
     requestAnimationFrame(loop);
@@ -208,12 +222,17 @@ const start = (): void => {
     try { router.current?.frame?.(elapsed, now); } catch (e) { fail(e); }
   };
   document.addEventListener('visibilitychange', () => {
+    sound.setHidden(document.hidden);
     router.current?.pause?.();
     before = 0; // 隠れていた間の時間は進めない
   });
   window.addEventListener('blur', () => router.current?.pause?.());
+  window.addEventListener('pagehide', () => sound.setHidden(true, true));
+  window.addEventListener('pageshow', () => sound.setHidden(document.hidden));
   ctx.goHome();
   requestAnimationFrame(loop);
+  // 最初の画面を描いた後で、最初の操作までに曲を用意する
+  window.setTimeout(() => sound.prepare(), 300);
 };
 
 try {

@@ -4,6 +4,8 @@ import type { Quat, Vec3 } from '../core/math';
 import { add, rotate } from '../core/math';
 import type { BreakEvent, FlightResult, SimOptions, SimState } from '../core/physics/sim';
 import { type ViewCamera, projectPoint } from '../core/view';
+import type { SoundStatus } from '../audio/engine';
+import type { RenderName, RenderOptions, RenderResult } from '../audio/render';
 
 export interface TestSource {
   screen(): string;
@@ -23,12 +25,16 @@ export interface TestSource {
   /** 操縦の表示の内容。表示がないか、記録がなければ null */
   operation(): { finger: { x: number; y: number } | null; text: string; tapCount: number; tapAges: number[] } | null;
   replayState(): { time: number; position: Vec3; q: Quat; broken: BreakEvent[]; view: 'pilot' | 'outside' } | null;
+  /** 音の状態と、鳴らした音の記録 */
+  sound(): SoundStatus;
 }
 export interface TestApi extends Omit<TestSource, 'gate'> {
   /** 機体座標の点を画面へ。x と y は −1〜1（右と上が正） */
   project(point: Vec3): { x: number; y: number; visible: boolean };
   /** 折り返しの柱の世界座標と、画面での位置 */
   turnGate(): { name: 'center' | 'left' | 'right'; position: Vec3; x: number; y: number; visible: boolean }[];
+  /** 実際の再生と同じ経路で音を書き出し、波形を測る */
+  renderSound(name: RenderName, o?: RenderOptions): Promise<RenderResult>;
 }
 const COUNTDOWN = 3;
 declare global {
@@ -61,6 +67,8 @@ export const installTestHook = (source: TestSource): void => {
     countdown: () => source.countdown(),
     operation: () => copy(source.operation()),
     replayState: () => copy(source.replayState()),
+    sound: () => source.sound(),
+    renderSound: async (name, o) => (await import('../audio/render')).renderSound(name, o),
     turnGate: () => source.gate().map((g) => ({ ...g, ...projectPoint(g.position, source.camera()) })),
   };
 };

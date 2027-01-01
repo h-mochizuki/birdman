@@ -1,4 +1,5 @@
 // 1 回のフライトを、実時間と操作につなぐ。画面には依存しない。
+import { buildCraft } from '../core/design/build';
 import { lerp, lerpVec, slerp } from '../core/math';
 import type { TurnDistance } from '../core/course';
 import type { Design, LaunchMethod } from '../core/design/types';
@@ -6,6 +7,7 @@ import { OperationLog } from '../core/operation';
 import { type Input, type SimOptions, type SimState, type Simulation, createSimulation } from '../core/physics/sim';
 import { type Replay, ReplayRecorder } from '../core/replay';
 import { createSamplePilot } from '../core/samplePilot';
+import { type Cue, CueTracker } from '../core/sound/cues';
 import { makeTuning } from '../core/tuning';
 import type { CraftFrame } from '../core/view';
 import type { FlightInput } from './input';
@@ -25,6 +27,7 @@ export class FlightSession {
   readonly operations: OperationLog | null;
   private readonly runner: FixedRunner;
   private readonly recorder: ReplayRecorder | null;
+  private readonly cues: CueTracker;
   private readonly pilot: ((s: SimState) => Input) | null;
   /** 発進までの残り（秒） */
   private wait: number;
@@ -44,12 +47,14 @@ export class FlightSession {
     this.pilot = this.sample ? createSamplePilot(design) : null;
     this.operations = this.sample ? new OperationLog() : null;
     this.recorder = this.sample ? null : new ReplayRecorder(design, method, makeTuning(options.tuning).rules, this.now.state, input.invertPitch);
+    this.cues = new CueTracker(buildCraft(design).hasPedal);
     let steps = 0;
     this.runner = new FixedRunner(this.sim, (done) => {
       const { state } = this.sim;
       const turn = (rpm: number): number => ((rpm * 2 * Math.PI) / 60) * STEP;
       this.recorder?.step(state, done, this.input.tapDelays);
       this.operations?.add(steps++, done);
+      this.cues.step(state, done, this.sim.result);
       this.before = this.now;
       this.now = {
         state, pedalAngle: this.now.pedalAngle + turn(state.pedalRpm), propAngle: this.now.propAngle + turn(state.propRpm),
@@ -61,6 +66,8 @@ export class FlightSession {
   get remaining(): number | null { return this.wait > 0 ? this.wait : null; }
   /** カウント中に表示する数 */
   get counting(): number | null { return this.wait > 0 ? Math.ceil(this.wait - 1e-6) : null; }
+  /** 前に呼んだ後に起きた、音を鳴らす出来事 */
+  takeCues(): Cue[] { return this.cues.take(); }
   private recorded: Replay | null = null;
   /** 終わったフライトの記録。最初に求めたときの id と日時を使い続ける。サンプル飛行にはない */
   replay(info: { id: string; date: string }): Replay | null {
@@ -79,6 +86,7 @@ export class FlightSession {
       time -= used;
       if (this.wait > 1e-9) return;
       this.wait = 0;
+      this.cues.start();
       this.input.start(wall - (time / scale) * 1000);
     }
     // 前の描画から持ち越した分だけ、刻みの時刻は早い
@@ -90,6 +98,7 @@ export class FlightSession {
   advanceBy(seconds: number): void {
     if (this.wait > 0) {
       this.wait = 0;
+      this.cues.start();
       this.input.start();
     }
     this.runner.advance(seconds, () => this.control(Infinity));

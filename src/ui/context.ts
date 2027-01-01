@@ -7,6 +7,7 @@ import type { FlightSession } from '../app/session';
 import type { ReplayStore } from '../app/replayStore';
 import type { Draft, DraftStore } from '../app/drafts';
 import type { AppStorage, Bests, Settings } from '../app/storage';
+import type { Sound } from '../audio/engine';
 import type { Replay } from '../core/replay';
 import { type Tuning, makeTuning } from '../core/tuning';
 import type { Stage } from '../render/scene';
@@ -17,6 +18,7 @@ export interface AppContext {
   readonly storage: AppStorage;
   readonly replays: ReplayStore;
   readonly drafts: DraftStore;
+  readonly sound: Sound;
   settings: Settings;
   /** 折り返しの距離ごとの自己記録 */
   bests: Bests;

@@ -84,7 +84,7 @@ button { cursor: pointer; touch-action: manipulation; }
 }
 .button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 
-.setting { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 60px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.setting { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 14px; min-height: 60px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .setting span { display: flex; flex-direction: column; }
 .setting small { color: var(--muted); font-size: 13px; }
 .setting input { width: 28px; height: 28px; flex: none; accent-color: var(--accent); }

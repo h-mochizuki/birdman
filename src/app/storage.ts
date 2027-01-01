@@ -3,9 +3,13 @@ import type { Design } from '../core/design/types';
 import { validateDesign } from '../core/design/validate';
 import { TURN_DISTANCES, type TurnDistance, isTurnDistance } from '../core/course';
 import type { BestRecord } from '../core/records';
+import { type Level, isLevel } from '../core/sound/config';
 
-export interface Settings { schema: 1; invertPitch: boolean; wind: boolean; quality: 'auto' | 'high' | 'low'; turnDistance: TurnDistance }
-export const DEFAULT_SETTINGS: Settings = { schema: 1, invertPitch: false, wind: true, quality: 'auto', turnDistance: 500 };
+/** bgm と sfx は音量。sfx には環境音を含む */
+export interface Settings {
+  schema: 1; invertPitch: boolean; wind: boolean; quality: 'auto' | 'high' | 'low'; turnDistance: TurnDistance; bgm: Level; sfx: Level;
+}
+export const DEFAULT_SETTINGS: Settings = { schema: 1, invertPitch: false, wind: true, quality: 'auto', turnDistance: 500, bgm: 'small', sfx: 'medium' };
 export type Bests = Record<TurnDistance, BestRecord | null>;
 /** 折り返しの距離ごとの自己記録。500 m は、距離を選べるようになる前からのキーをそのまま使う */
 const recordsKey = (d: TurnDistance): string => (d === 500 ? 'birdman.records' : `birdman.records.${d}`);
@@ -126,8 +130,9 @@ export class AppStorage {
       (typeof v.invertPitch === 'boolean' && typeof v.wind === 'boolean' && ['auto', 'high', 'low'].includes(v.quality as string)
         ? {
           schema: 1, invertPitch: v.invertPitch, wind: v.wind, quality: v.quality as Settings['quality'],
-          // 距離を選べるようになる前の設定にはない。ほかの設定を失わないよう、この項目だけを初期値にする
+          // 前の版の設定にはない項目。ほかの設定を失わないよう、その項目だけを初期値にする
           turnDistance: isTurnDistance(v.turnDistance) ? v.turnDistance : DEFAULT_SETTINGS.turnDistance,
+          bgm: isLevel(v.bgm) ? v.bgm : DEFAULT_SETTINGS.bgm, sfx: isLevel(v.sfx) ? v.sfx : DEFAULT_SETTINGS.sfx,
         } : undefined))
       ?? { ...DEFAULT_SETTINGS };
   }

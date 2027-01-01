@@ -66,6 +66,8 @@ export class OperationLog {
     }
     return { pitch: e.pitch / DRAG_FULL, turn: e.turn / DRAG_FULL, tapAges, tapCount: e.total };
   }
+  /** タップのあった時刻（秒）。同じ刻みの 2 回以上は 1 つにする */
+  taps(): number[] { return this.entries.filter((e) => e.taps > 0).map((e) => e.step * TUNING.sim.dt); }
   pack(invertPitch: boolean): OperationData {
     const data = new ArrayBuffer(this.entries.length * BYTES);
     const view = new DataView(data);

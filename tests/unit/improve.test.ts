@@ -33,7 +33,7 @@ describe('改善前のデータ（f04bf0c のコードで作った固定のデ�
     const s = new AppStorage(m);
     expect(s.loadDesigns().map((d) => d.name)).toEqual(['自分のプロペラ機', '自分の滑空機']);
     expect(new DraftStore(m).list().map((d) => [d.design.name, d.base.name])).toEqual([['編集中の滑空機', '自分の滑空機']]);
-    expect(s.loadSettings()).toEqual({ schema: 1, invertPitch: true, wind: false, quality: 'low', turnDistance: 500 });
+    expect(s.loadSettings()).toEqual({ schema: 1, invertPitch: true, wind: false, quality: 'low', turnDistance: 500, bgm: 'small', sfx: 'medium' });
     expect(s.loadBests()).toEqual({ 500: JSON.parse(before.storage['birdman.records']).best, 1000: null, 5000: null });
     expect(s.loadBest()!.distance).toBeGreaterThan(300);
     expect(s.notices).toEqual([]);
