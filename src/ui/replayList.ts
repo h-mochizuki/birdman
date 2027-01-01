@@ -49,7 +49,7 @@ export const replayListScreen = (ctx: AppContext): Screen => {
     list.replaceChildren(...items.map((s) => el('div', { class: 'replay-row' },
       el('button', { type: 'button', class: 'card', testid: `replay-${s.id}`, onclick: () => { void open(s); } },
         el('strong', {}, `${meters(s.distance)}　${s.designName}`),
-        el('span', {}, `${dateText(s.date)}・${methodName(s.method)}・${s.time.toFixed(0)} 秒・折り返し ${turnDistanceText(s.turnDistance)}${s.retired ? '・リタイア' : ''}`)),
+        el('span', {}, `${dateText(s.date)}・${methodName(s.method)}・${s.time.toFixed(0)} 秒・折り返し ${turnDistanceText(s.turnDistance)}${s.assist ? '・補助あり' : ''}${s.retired ? '・リタイア' : ''}`)),
       button('消す', `delete-replay-${s.id}`, () => remove(s), 'danger'))));
   };
   let left = false;

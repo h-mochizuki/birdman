@@ -28,6 +28,8 @@ export interface Replay {
   frames: ArrayBuffer;
   /** 操縦の記録。段階 7 までの版で飛んだ記録にはない */
   operation?: OperationData;
+  /** 操縦の補助を使って飛んだ記録だけにある */
+  assist?: true;
 }
 /** 記録する 1 コマ */
 interface Sample {
@@ -124,7 +126,7 @@ export class ReplayRecorder {
     writeFrame(new Cursor(this.view, at), { ...s, controls: s.controls.map((c) => c.deg), flex: s.wingFlex.map((f) => f.tip) });
     this.count++;
   }
-  /** input は、その刻みで物理へ渡した操作。tapDelays は OperationLog.add と同じ */
+  /** input は、その刻みの人の操作（操縦の補助が直す前の量）。tapDelays は OperationLog.add と同じ */
   step(s: SimState, input?: Input, tapDelays?: readonly number[]): void {
     const { time } = s;
     if (input) (this.operations ??= new OperationLog()).add(this.steps, input, tapDelays, s.canPedal);
@@ -241,10 +243,10 @@ export function parseReplay(v: unknown): Replay | null {
   }
   const design = validateDesign(v.design);
   if (!design.ok) return null;
-  const { operation, ...rest } = v as unknown as Replay;
+  const { operation, assist, ...rest } = v as unknown as Replay;
   const op = parseOperation(operation);
   // 操縦の記録だけが壊れているときは、それを除いて再生できるようにする
-  return { ...rest, design: design.design, ...(op && { operation: op }) };
+  return { ...rest, design: design.design, ...(op && { operation: op }), ...(assist === true && { assist }) };
 }
 
 // ---- 保存する件数 ----

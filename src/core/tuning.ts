@@ -156,6 +156,24 @@ export const SAMPLE_PILOT = {
   dive: { pitch: 1, flapAfter: 0.6, flapEvery: 0.6 },
 };
 
+/** 操縦の補助（docs/design.md 23 章）。飛行の計算には使わない */
+export const ASSIST = {
+  /** 左右いっぱいの操作で目標にする傾き（度） */
+  maxBank: 10,
+  /** 傾きのずれ 1 度と、傾く速さ 1 rad/秒に対する操作の量 */
+  rollGain: 0.15, rateGain: 2,
+  /** 離しているときに、これより小さい操作は 0 にする */
+  dead: 0.05,
+  /** 失速する迎角を超えてから、左右の補助がなくなるまでの幅（度） */
+  stallFade: 4,
+  /** 左右の補助が弱まり始める傾きと、なくなる傾き（度） */
+  rollFrom: 45, rollTo: 60,
+  /** 機首上げを、失速する迎角の margin 度手前で 0 にする。その手前の band 度で弱める。lead は迎角の先読み（秒） */
+  margin: 3, band: 4, lead: 0.6,
+  /** 効く向きを調べる試し飛行の時間（秒）と、補助を効かせる最小の応え（度） */
+  rollTrial: 2, pitchTrial: 1, minRoll: 0.3, minPitch: 0.3,
+};
+
 const deepFreeze = <T>(o: T): T => {
   if (o && typeof o === 'object' && !Object.isFrozen(o)) {
     Object.freeze(o);

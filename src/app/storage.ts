@@ -5,14 +5,15 @@ import { TURN_DISTANCES, type TurnDistance, isTurnDistance } from '../core/cours
 import type { BestRecord } from '../core/records';
 import { type Level, isLevel } from '../core/sound/config';
 
-/** bgm と sfx は音量。sfx には環境音を含む */
+/** bgm と sfx は音量。sfx には環境音を含む。assist は操縦の補助 */
 export interface Settings {
   schema: 1; invertPitch: boolean; wind: boolean; quality: 'auto' | 'high' | 'low'; turnDistance: TurnDistance; bgm: Level; sfx: Level;
+  assist: boolean;
 }
-export const DEFAULT_SETTINGS: Settings = { schema: 1, invertPitch: false, wind: true, quality: 'auto', turnDistance: 500, bgm: 'small', sfx: 'medium' };
+export const DEFAULT_SETTINGS: Settings = { schema: 1, invertPitch: false, wind: true, quality: 'auto', turnDistance: 500, bgm: 'small', sfx: 'medium', assist: false };
 export type Bests = Record<TurnDistance, BestRecord | null>;
-/** 折り返しの距離ごとの自己記録。500 m は、距離を選べるようになる前からのキーをそのまま使う */
-const recordsKey = (d: TurnDistance): string => (d === 500 ? 'birdman.records' : `birdman.records.${d}`);
+/** 折り返しの距離ごとの自己記録。500 m は、距離を選べるようになる前からのキーをそのまま使う。補助ありの記録は別のキーに置く */
+const recordsKey = (d: TurnDistance, assist: boolean): string => `birdman.records${d === 500 ? '' : `.${d}`}${assist ? '.assist' : ''}`;
 const SETTINGS = 'birdman.settings';
 const DESIGNS = 'birdman.designs';
 export const MAX_DESIGNS = 50;
@@ -59,8 +60,8 @@ export class AppStorage {
     }
   }
 
-  loadBest(d: TurnDistance = 500): BestRecord | null {
-    return this.read<{ best: BestRecord | null }>(recordsKey(d), { schema: 1, best: null }, (v) => {
+  loadBest(d: TurnDistance = 500, assist = false): BestRecord | null {
+    return this.read<{ best: BestRecord | null }>(recordsKey(d, assist), { schema: 1, best: null }, (v) => {
       if (v.best === null) return { best: null };
       const b = v.best as Partial<BestRecord> | undefined;
       const ok = typeof b === 'object' && typeof b.distance === 'number' && Number.isFinite(b.distance) && b.distance >= 0
@@ -68,14 +69,14 @@ export class AppStorage {
       return ok ? { best: b as BestRecord } : undefined;
     })?.best ?? null;
   }
-  loadBests(): Bests {
-    return Object.fromEntries(TURN_DISTANCES.map((d) => [d, this.loadBest(d)])) as Bests;
+  loadBests(assist = false): Bests {
+    return Object.fromEntries(TURN_DISTANCES.map((d) => [d, this.loadBest(d, assist)])) as Bests;
   }
   /** ほかのタブの記録と比べて高い方を残し、その記録を返す */
-  saveBest(best: BestRecord, d: TurnDistance = 500): BestRecord {
-    const now = this.loadBest(d);
+  saveBest(best: BestRecord, d: TurnDistance = 500, assist = false): BestRecord {
+    const now = this.loadBest(d, assist);
     if (now && now.distance >= best.distance) return now;
-    this.write(recordsKey(d), { schema: 1, best });
+    this.write(recordsKey(d, assist), { schema: 1, best });
     return best;
   }
 
@@ -133,6 +134,7 @@ export class AppStorage {
           // 前の版の設定にはない項目。ほかの設定を失わないよう、その項目だけを初期値にする
           turnDistance: isTurnDistance(v.turnDistance) ? v.turnDistance : DEFAULT_SETTINGS.turnDistance,
           bgm: isLevel(v.bgm) ? v.bgm : DEFAULT_SETTINGS.bgm, sfx: isLevel(v.sfx) ? v.sfx : DEFAULT_SETTINGS.sfx,
+          assist: typeof v.assist === 'boolean' ? v.assist : DEFAULT_SETTINGS.assist,
         } : undefined))
       ?? { ...DEFAULT_SETTINGS };
   }

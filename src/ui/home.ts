@@ -2,9 +2,8 @@ import { emptyDesign } from '../core/design/edit';
 import { PART_NAMES } from '../core/design/names';
 import { SAMPLES } from '../core/design/samples';
 import type { Design } from '../core/design/types';
-import { turnDistanceText } from '../core/course';
 import type { Screen } from '../app/router';
-import { type AppContext, methodName, newDesignId } from './context';
+import { type AppContext, bestTitle, methodName, newDesignId } from './context';
 import { askDialog } from './dialog';
 import { commandBar } from './commandBar';
 import { button, el, meters } from './dom';
@@ -58,14 +57,14 @@ export const homeScreen = (ctx: AppContext): Screen => {
       { text: '残す', testid: 'keep-draft' },
       { text: '捨てる', testid: 'confirm-discard-draft', kind: 'danger', run: () => { ctx.drafts.remove(draft.design.id); ctx.goHome(); } },
     ]))) : null;
-  const { turnDistance } = ctx.settings;
-  const best = ctx.bests[turnDistance];
+  const { turnDistance, assist } = ctx.settings;
+  const best = ctx.bests[assist ? 'assist' : 'plain'][turnDistance];
   const element = el('main', { class: 'screen with-panel' },
     el('header', { class: 'title' }, el('h1', {}, 'birdman'), el('p', {}, '琵琶湖で、どこまで飛べるか。')),
     el('section', { class: 'panel' },
       el('div', { class: 'best' },
         el('div', { class: 'best-text' },
-          el('span', {}, `自己記録（折り返し ${turnDistanceText(turnDistance)}）`),
+          el('span', {}, bestTitle(turnDistance, assist)),
           el('b', { testid: 'best' }, best ? meters(best.distance) : 'まだなし'),
           best && el('small', {}, `${best.designName}・${methodName(best.method)}`))),
       resume,

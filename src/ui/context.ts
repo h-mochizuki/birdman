@@ -1,5 +1,5 @@
 // 画面どうしが共有する状態と、画面の移動。
-import { courseSettings } from '../core/course';
+import { courseSettings, turnDistanceText } from '../core/course';
 import type { SimOptions } from '../core/physics/sim';
 import type { Design, LaunchMethod } from '../core/design/types';
 import { type Vec3, vec } from '../core/math';
@@ -20,8 +20,8 @@ export interface AppContext {
   readonly drafts: DraftStore;
   readonly sound: Sound;
   settings: Settings;
-  /** 折り返しの距離ごとの自己記録 */
-  bests: Bests;
+  /** 操縦の補助の有無と、折り返しの距離ごとの自己記録 */
+  bests: { plain: Bests; assist: Bests };
   design: Design;
   /** 保存した機体。新しい順 */
   designs: Design[];
@@ -77,6 +77,9 @@ export const METHODS: readonly { id: LaunchMethod; name: string; note: string }[
   { id: 'catapult', name: 'カタパルト', note: '装置で一気に射出する。負荷が大きい' },
 ];
 export const methodName = (id: LaunchMethod): string => METHODS.find((m) => m.id === id)!.name;
+
+/** 自己記録の見出し。どの組の記録かを添える */
+export const bestTitle = (distance: number, assist: boolean): string => `自己記録（折り返し ${turnDistanceText(distance)}${assist ? '・補助あり' : ''}）`;
 
 /** 0〜2 m/s の弱い風を、向きも含めて選ぶ */
 export const randomWind = (enabled: boolean): Vec3 => {

@@ -70,9 +70,12 @@ const start = (): void => {
   /** ほかのタブが保存した内容を取り込む */
   const refresh = (): void => {
     ctx.designs = storage.loadDesigns();
-    for (const d of TURN_DISTANCES) {
-      const [best, now] = [storage.loadBest(d), ctx.bests[d]];
-      if (best && (!now || best.distance > now.distance)) ctx.bests[d] = best;
+    for (const assist of [false, true]) {
+      const bests = ctx.bests[assist ? 'assist' : 'plain'];
+      for (const d of TURN_DISTANCES) {
+        const [best, now] = [storage.loadBest(d, assist), bests[d]];
+        if (best && (!now || best.distance > now.distance)) bests[d] = best;
+      }
     }
     const now = ctx.designs.find((d) => d.id === ctx.design.id);
     if (now) ctx.design = now;
@@ -89,7 +92,7 @@ const start = (): void => {
   };
 
   const ctx: AppContext = {
-    stage, storage, replays, drafts, sound, settings: storage.loadSettings(), bests: storage.loadBests(), countdown: countdownSeconds(window.location.search),
+    stage, storage, replays, drafts, sound, settings: storage.loadSettings(), bests: { plain: storage.loadBests(), assist: storage.loadBests(true) }, countdown: countdownSeconds(window.location.search),
     design: SAMPLE_GLIDER, designs: storage.loadDesigns(), editor: null, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: new Set(),
     controls: window.matchMedia('(hover: hover) and (pointer: fine)').matches ? 'pc' : 'touch',
     goHome: () => { flight = null; last = null; refresh(); show(homeScreen(ctx)); flushNotices(); },
@@ -102,11 +105,12 @@ const start = (): void => {
       const info = { id: `replay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, date: new Date().toISOString() };
       const recorded = session.replay(info);
       refresh();
-      const before = ctx.bests[session.course];
+      const bests = ctx.bests[session.assist ? 'assist' : 'plain'];
+      const before = bests[session.course];
       const after = updateBest(before, session.sim.result!, makeTuning(session.options.tuning).rules, {
         designName: session.design.name, method: session.method, date: info.date,
       });
-      if (after !== before) ctx.bests[session.course] = after && storage.saveBest(after, session.course);
+      if (after !== before) bests[session.course] = after && storage.saveBest(after, session.course, session.assist);
       if (recorded) {
         void replays.save(recorded).then((ok) => {
           if (ok) return;

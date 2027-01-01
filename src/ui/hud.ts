@@ -46,7 +46,7 @@ export const flightScreen = (ctx: AppContext, sample = false): FlightScreen => {
   // サンプル飛行は、いつ見ても同じ手本になるよう、設定や前に選んだ発進方法を使わない
   const session = sample ? new FlightSession(ctx.design, 'push', { wind: vec() }, input, { countdown, sample })
     : new FlightSession(ctx.design, ctx.method, { ...ctx.testOptions, tuning: flightTuning(ctx), wind: ctx.wind }, input,
-      { countdown, course: ctx.settings.turnDistance });
+      { countdown, course: ctx.settings.turnDistance, assist: ctx.settings.assist });
   const tuning = makeTuning(session.options.tuning);
   ctx.stage.show(ctx.design);
   ctx.stage.setCourse(tuning.rules);

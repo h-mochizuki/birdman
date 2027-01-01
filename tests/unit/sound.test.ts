@@ -335,14 +335,14 @@ describe('音量の設定', () => {
   test('AC-10-15 古い設定はほかの項目を残して初期値になり、変えた音量は残る', () => {
     const m = memory(old);
     const s = new AppStorage(m);
-    expect(s.loadSettings()).toEqual({ ...old, bgm: 'small', sfx: 'medium' });
+    expect(s.loadSettings()).toEqual({ ...old, bgm: 'small', sfx: 'medium', assist: false });
     expect(s.notices).toEqual([]);
     s.changeSettings({ bgm: 'none' });
-    expect(new AppStorage(m).loadSettings()).toEqual({ ...old, bgm: 'none', sfx: 'medium' });
+    expect(new AppStorage(m).loadSettings()).toEqual({ ...old, bgm: 'none', sfx: 'medium', assist: false });
   });
   test('読めない音量は、その項目だけを初期値にする', () => {
     const s = new AppStorage(memory({ ...old, bgm: 'loud', sfx: 'large' }));
-    expect(s.loadSettings()).toEqual({ ...old, bgm: 'small', sfx: 'large' });
+    expect(s.loadSettings()).toEqual({ ...old, bgm: 'small', sfx: 'large', assist: false });
     expect(s.notices).toEqual([]);
     expect(new AppStorage(memory()).loadSettings()).toMatchObject({ bgm: 'small', sfx: 'medium' });
   });

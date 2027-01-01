@@ -57,6 +57,7 @@ button { cursor: pointer; touch-action: manipulation; }
 .best span, .best small { font-size: 13px; color: var(--muted); }
 .best b { font-size: 22px; font-variant-numeric: tabular-nums; }
 .wind { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+.assist-note { font-size: 13px; word-break: auto-phrase; color: var(--muted); }
 .wind .arrow { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #e2eef5; font-size: 18px; }
 
 .button {
@@ -97,6 +98,9 @@ button { cursor: pointer; touch-action: manipulation; }
 .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .row dt { color: var(--muted); flex: none; }
 .row dd { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+/* 長い見出しの方を折り、距離の値は折らない */
+.result .row:has([data-testid="result-best"]) dt { flex: 0 1 auto; }
+.result [data-testid="result-best"] { white-space: nowrap; }
 .muted { color: var(--muted); }
 .panel > p:empty { display: none; }
 
@@ -351,8 +355,6 @@ button { cursor: pointer; touch-action: manipulation; }
 .screen:has(.operation.left) .notes { top: calc(192px + var(--safe-t)); }
 @media (orientation: landscape) {
   .countdown { top: 50%; }
-  .result .row:has([data-testid="result-best"]) dt { flex: 0 1 auto; }
-  .result [data-testid="result-best"] { white-space: nowrap; }
   .operation { right: calc(138px + var(--safe-r)); top: calc(12px + var(--safe-t)); }
   .screen:has(.operation) .notes { top: calc(92px + var(--safe-t)); }
 }

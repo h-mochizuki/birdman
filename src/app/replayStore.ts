@@ -5,11 +5,11 @@ const DB = 'birdman';
 const STORE = 'replays';
 /** 一覧に出す内容。記録の本体は、再生するときに読む */
 export interface ReplaySummary {
-  id: string; date: string; designName: string; method: Replay['method']; distance: number; retired: boolean; time: number; turnDistance: number;
+  id: string; date: string; designName: string; method: Replay['method']; distance: number; retired: boolean; time: number; turnDistance: number; assist: boolean;
 }
 export const summaryOf = (r: Replay): ReplaySummary => ({
   id: r.id, date: r.date, designName: r.design.name, method: r.method, distance: r.result.distance,
-  retired: r.result.outcome === 'retired', time: r.endTime, turnDistance: r.turnDistance,
+  retired: r.result.outcome === 'retired', time: r.endTime, turnDistance: r.turnDistance, assist: r.assist === true,
 });
 
 const wait = <T>(q: IDBRequest<T>): Promise<T> => new Promise((ok, ng) => {

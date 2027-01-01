@@ -13,7 +13,7 @@ export const settingsScreen = (ctx: AppContext): Screen => {
     ctx.settings = ctx.storage.changeSettings(patch);
     ctx.stage.setQuality(ctx.settings.quality);
   };
-  const toggle = (key: 'invertPitch' | 'wind', testid: string, title: string, note: string): HTMLElement => {
+  const toggle = (key: 'invertPitch' | 'wind' | 'assist', testid: string, title: string, note: string): HTMLElement => {
     const box = el('input', { type: 'checkbox', testid });
     box.checked = ctx.settings[key];
     box.addEventListener('change', () => change({ [key]: box.checked }));
@@ -48,6 +48,7 @@ export const settingsScreen = (ctx: AppContext): Screen => {
     el('section', { class: 'panel' },
       el('div', { class: 'list' },
         el('label', { class: 'setting' }, el('span', {}, el('strong', {}, '折り返しの距離'), el('small', {}, 'この距離の目印を回って戻ると、戻った分も足される')), distance),
+        toggle('assist', 'assist-enabled', '操縦の補助', '左右は傾ける角度になり、離すと水平に戻る。機首の上げすぎも抑える。最高の飛距離は、補助なしと別に残る'),
         volume('bgm', 'BGM', '飛行中は控えめに流れる'),
         volume('sfx', '効果音', '風、水面、漕ぎ、カウントなど'),
         toggle('invertPitch', 'invert-pitch', '上下の操作を反転', '下へのスワイプやマウスの移動で機首を上げる。矢印キーは変わらない'),

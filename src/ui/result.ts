@@ -2,11 +2,11 @@ import type { Screen } from '../app/router';
 import type { FlightSession } from '../app/session';
 import { BODY_NAMES, breakName } from '../core/design/names';
 import type { BodyLoad } from '../core/physics/loads';
-import { crossingText, turnDistanceText } from '../core/course';
+import { crossingText } from '../core/course';
 import { isRecordable } from '../core/records';
 import type { Replay } from '../core/replay';
 import { makeTuning } from '../core/tuning';
-import { type AppContext, methodName } from './context';
+import { type AppContext, bestTitle, methodName } from './context';
 import { commandBar } from './commandBar';
 import { button, el, meters } from './dom';
 import { panelShift } from './preview';
@@ -25,7 +25,7 @@ export const resultScreen = (ctx: AppContext, session: FlightSession, replay: Re
   const retired = result.outcome === 'retired';
   const broken = [...new Set(result.broken.map((b) => breakName(session.design, b)))];
   const { impact, cause } = result;
-  const best = ctx.bests[session.course];
+  const best = ctx.bests[session.assist ? 'assist' : 'plain'][session.course];
   const element = el('main', { class: 'screen with-panel' },
     el('section', { class: 'panel result' },
       el('p', { class: 'outcome' }, retired ? '操縦者がけがをしてリタイア' : '着水', isNew && el('em', {}, '自己記録を更新')),
@@ -36,7 +36,8 @@ export const resultScreen = (ctx: AppContext, session: FlightSession, replay: Re
         ...(impact ? [row('着水のけが', INJURY[impact.injury], 'result-injury'), row('着水の衝撃', loadText(impact.worst), 'result-impact')] : []),
         ...(broken.length > 0 ? [row('壊れた所', broken.join('、'), 'result-broken')] : []),
         ...(crossing ? [row('折り返し', crossing.passed ? '通過' : crossingText(crossing).split('）')[0]! + '）', 'result-turn')] : []),
-        row(`自己記録（折り返し ${turnDistanceText(session.course)}）`, best ? meters(best.distance) : 'なし', 'result-best'),
+        row(bestTitle(session.course, session.assist), best ? meters(best.distance) : 'なし', 'result-best'),
+        ...(session.assist ? [row('操縦の補助', 'あり', 'result-assist')] : []),
         row('機体', session.design.name),
         row('発進', `${methodName(session.method)}・離陸 ${result.takeoffSpeed.toFixed(1)} m/s`),
         row('飛行時間', `${result.time.toFixed(1)} 秒`))),

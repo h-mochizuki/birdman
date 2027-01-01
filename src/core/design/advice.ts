@@ -15,8 +15,8 @@ export interface Advice { level: 'warn' | 'info'; text: string; partId?: string 
 /** 舵と推力を使わずに、まっすぐ滑空する状態。速さ m/s、滑空比、迎角 rad */
 export interface Trim { speed: number; glide: number; alpha: number }
 export type Balance =
-  /** slowest は、失速までに余裕を残して飛べる、いちばん遅い速さ */
-  | { kind: 'ok'; trim: Trim; nearStall: boolean; slowest: number }
+  /** slowest は、失速までに余裕を残して飛べる、いちばん遅い速さ。stall は、揚力が最大になる迎角 rad */
+  | { kind: 'ok'; trim: Trim; nearStall: boolean; slowest: number; stall: number }
   | { kind: 'noseDown' | 'noseUp' | 'unstable' | 'noLift' };
 
 const at = (craft: PosedCraft, alpha: number, speed: number, slip = 0): AeroResult => computeAero(craft, {
@@ -48,7 +48,7 @@ export function findBalance(craft: PosedCraft): Balance {
     if (lift <= 0.05 * best) continue;
     const drag = -(r.force.y * -Math.sin(alpha) + r.force.z * -Math.cos(alpha));
     return {
-      kind: 'ok', nearStall: lift > 0.93 * best || alpha > peak.alpha, slowest: REF * Math.sqrt(weight / (0.8 * best)),
+      kind: 'ok', nearStall: lift > 0.93 * best || alpha > peak.alpha, slowest: REF * Math.sqrt(weight / (0.8 * best)), stall: peak.alpha,
       trim: { speed: REF * Math.sqrt(weight / length(r.force)), glide: lift / Math.max(1e-6, drag), alpha },
     };
   }

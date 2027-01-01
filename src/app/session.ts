@@ -1,4 +1,5 @@
 // 1 回のフライトを、実時間と操作につなぐ。画面には依存しない。
+import { createAssist } from '../core/assist';
 import { lerp, lerpVec, slerp } from '../core/math';
 import type { TurnDistance } from '../core/course';
 import type { Design, LaunchMethod } from '../core/design/types';
@@ -14,20 +15,26 @@ import { FixedRunner, MAX_FRAME, STEP } from './loop';
 
 interface Snapshot { state: SimState; pedalAngle: number; propAngle: number }
 
-/** countdown は発進前に数える秒数、course は折り返しの距離、sample はサンプル飛行（自動操縦で飛び、記録しない） */
-export interface SessionExtra { countdown?: number; course?: TurnDistance; sample?: boolean }
+/** countdown は発進前に数える秒数、course は折り返しの距離、sample はサンプル飛行（自動操縦で飛び、記録しない）、assist は操縦の補助（サンプル飛行では使わない） */
+export interface SessionExtra { countdown?: number; course?: TurnDistance; sample?: boolean; assist?: boolean }
 
 export class FlightSession {
   readonly sim: Simulation;
   /** 発進したときの折り返しの距離。飛んだ後に設定を変えても、この距離の記録と比べる */
   readonly course: TurnDistance;
   readonly sample: boolean;
+  /** 発進したときの、操縦の補助の有無 */
+  readonly assist: boolean;
   /** サンプル飛行の、これまでの操作 */
   readonly operations: OperationLog | null;
   private readonly runner: FixedRunner;
   private readonly recorder: ReplayRecorder | null;
   private readonly cues: CueTracker;
   private readonly pilot: ((s: SimState) => Input) | null;
+  /** 人の操作を、機体へ渡す操作に直す。補助なしでは使わない */
+  private readonly correct: ((s: SimState, input: Input) => Input) | null;
+  /** 直前の刻みの、補助が直す前の操作。操縦の記録に残す */
+  private raw: Input = { pitch: 0, turn: 0, taps: 0 };
   /** 発進までの残り（秒） */
   private wait: number;
   private before: Snapshot;
@@ -40,6 +47,8 @@ export class FlightSession {
     this.sim = createSimulation(design, method, options);
     this.course = extra.course ?? 500;
     this.sample = extra.sample === true;
+    this.assist = extra.assist === true && !this.sample;
+    this.correct = this.assist ? createAssist(design) : null;
     this.wait = extra.countdown ?? 0;
     this.now = { state: this.sim.state, pedalAngle: 0, propAngle: 0 };
     this.before = this.now;
@@ -51,7 +60,7 @@ export class FlightSession {
     this.runner = new FixedRunner(this.sim, (done) => {
       const { state } = this.sim;
       const turn = (rpm: number): number => ((rpm * 2 * Math.PI) / 60) * STEP;
-      this.recorder?.step(state, done, this.input.tapDelays);
+      this.recorder?.step(state, this.raw, this.input.tapDelays);
       this.operations?.add(steps++, done, [], state.canPedal);
       this.cues.step(state, done, this.sim.result);
       this.before = this.now;
@@ -70,10 +79,13 @@ export class FlightSession {
   private recorded: Replay | null = null;
   /** 終わったフライトの記録。最初に求めたときの id と日時を使い続ける。サンプル飛行にはない */
   replay(info: { id: string; date: string }): Replay | null {
-    if (this.sim.result) this.recorded ??= this.recorder?.finish(this.sim.result, info) ?? null;
+    if (this.sim.result && this.recorder) this.recorded ??= { ...this.recorder.finish(this.sim.result, info), ...(this.assist && { assist: true as const }) };
     return this.recorded;
   }
-  private control(wall: number): Input { return this.pilot ? this.pilot(this.now.state) : this.input.sample(wall, STEP); }
+  private control(wall: number): Input {
+    this.raw = this.pilot ? this.pilot(this.now.state) : this.input.sample(wall, STEP);
+    return this.correct ? this.correct(this.now.state, this.raw) : this.raw;
+  }
 
   /** 実時間 elapsed 秒の分を進める。wall は現在時刻（ミリ秒）、scale は時間の倍率 */
   advanceReal(elapsed: number, wall: number, scale: number): void {

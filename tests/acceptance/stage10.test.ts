@@ -333,7 +333,7 @@ describe('AC-10-14 AC-10-15 音量の設定', () => {
   test('壊れた音量の値でも、知らせを出さず初期値になり、ほかの設定は残る', () => {
     for (const bad of [null, 3, 'LARGE', {}, '']) {
       const s = new AppStorage(memory({ 'birdman.settings': JSON.stringify({ schema: 1, invertPitch: true, wind: false, quality: 'low', turnDistance: 5000, bgm: bad, sfx: bad }) }));
-      expect(s.loadSettings()).toEqual({ schema: 1, invertPitch: true, wind: false, quality: 'low', turnDistance: 5000, bgm: 'small', sfx: 'medium' });
+      expect(s.loadSettings()).toEqual({ schema: 1, invertPitch: true, wind: false, quality: 'low', turnDistance: 5000, bgm: 'small', sfx: 'medium', assist: false });
       expect(s.notices).toEqual([]);
     }
   });
