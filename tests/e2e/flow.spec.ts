@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join, normalize } from 'node:path';
-import { METHODS, advance, angles, expect, id, land, open, state, takeOff, test } from './helpers';
+import { METHODS, Touch, advance, angles, expect, id, land, open, state, takeOff, test } from './helpers';
 
 const text = async (page: Parameters<typeof id>[0], name: string) => Number.parseFloat((await id(page, name).textContent())!);
 
@@ -47,33 +47,37 @@ test('AC-1-09 結果に距離が出る。自己記録は上回ったときだけ
   expect(await text(page, 'best')).toBeCloseTo(second.d, 1);
 });
 
-test('AC-1-07 設定で反転すると上下スワイプが逆になり、戻すと元に戻る。再読み込みしても残る', async ({ page }) => {
-  await open(page);
-  const swipeUp = async () => {
-    await takeOff(page, 'glider', 'push');
-    await advance(page, 2);
-    await page.mouse.move(200, 400);
-    await page.mouse.down();
-    await page.mouse.move(200, 340, { steps: 4 });
-    await advance(page, 0.5);
-    const { elevator } = (await angles(page)).deg;
-    await page.mouse.up();
-    await id(page, 'abort').click();
-    return elevator!;
-  };
-  const toggle = async () => {
-    await id(page, 'to-settings').click();
-    await id(page, 'invert-pitch').click();
-    await id(page, 'to-home').click();
-  };
-  const normal = await swipeUp();
-  expect(Math.abs(normal)).toBeGreaterThan(3);
-  await toggle();
-  expect(await swipeUp()).toBeCloseTo(-normal, 3);
-  await open(page);
-  expect(await swipeUp()).toBeCloseTo(-normal, 3);
-  await toggle();
-  expect(await swipeUp()).toBeCloseTo(normal, 3);
+test.describe('タッチ', () => {
+  test.use({ hasTouch: true });
+  test('AC-1-07 設定で反転すると上下スワイプが逆になり、戻すと元に戻る。再読み込みしても残る', async ({ page }) => {
+    await open(page);
+    const touch = await Touch.on(page);
+    const swipeUp = async () => {
+      await takeOff(page, 'glider', 'push');
+      await advance(page, 2);
+      await touch.drag(200, 400, 0, -60);
+      // 指の動きは描画に合わせて届くため、最後の動きが届くまで待つ
+      await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
+      await advance(page, 0.5);
+      const { elevator } = (await angles(page)).deg;
+      await touch.end();
+      await id(page, 'abort').click();
+      return elevator!;
+    };
+    const toggle = async () => {
+      await id(page, 'to-settings').click();
+      await id(page, 'invert-pitch').click();
+      await id(page, 'to-home').click();
+    };
+    const normal = await swipeUp();
+    expect(Math.abs(normal)).toBeCloseTo((60 / 90) * 10, 3); // 60 px のスワイプの分。舵の最大は 10 度
+    await toggle();
+    expect(await swipeUp()).toBeCloseTo(-normal, 3);
+    await open(page);
+    expect(await swipeUp()).toBeCloseTo(-normal, 3);
+    await toggle();
+    expect(await swipeUp()).toBeCloseTo(normal, 3);
+  });
 });
 
 test('AC-1-06 AC-2-05 矢印キーで機首の上下と左右を操作できる', async ({ page }) => {

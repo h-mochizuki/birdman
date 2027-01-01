@@ -73,6 +73,13 @@ export class Touch {
     for (let i = 1; i <= 4; i++) await this.move({ x: x + (dx * i) / 4, y: y + (dy * i) / 4, id: 0 });
   }
 }
+/** 1280×720 の画面で、マウスのカーソルを、この操作の量になる位置へ動かす（設計 16.1 の式の逆）。先に中央 (640, 360) を通る */
+export async function steerMouse(page: Page, c: { pitch: number; turn: number }): Promise<void> {
+  const size = Math.hypot(c.turn, c.pitch);
+  const k = size === 0 ? 0 : (16 + size * (200 - 16)) / size;
+  await page.mouse.move(640, 360);
+  await page.mouse.move(640 + c.turn * k, 360 - c.pitch * k);
+}
 /** 要素の中心を指で触る */
 export async function press(page: Page, touch: Touch, name: string): Promise<void> {
   const box = (await id(page, name).boundingBox())!;

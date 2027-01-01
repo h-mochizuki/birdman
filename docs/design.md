@@ -1,8 +1,8 @@
 # birdman 設計書
 
-版: 2.0 / 更新日: 2027-01-01 / 対象: [requirements.md](requirements.md) 版 0.14、[acceptance.md](acceptance.md)
+版: 2.1 / 更新日: 2027-01-01 / 対象: [requirements.md](requirements.md) 版 0.14、[acceptance.md](acceptance.md)
 
-設計の正本です。段階 9（マウス操作）は設計だけで、まだ実装していません。主な記述は 16.1 にあり、ほかの章では「段階 9」と示します。開発段階 0〜8 はすべて実装済みで、段階 9 を除く記述は [046](dev/handoffs/046-implementer-to-lead-improve.md) に、操縦の表示の修正（[056](dev/handoffs/056-implementer-to-lead-tap.md)）を加えた時点のコードに合わせています。段階 8（改善）の主な記述は 5.2、14.1、16.3、16.6、16.7、18.1 にあります。性能の数値には、手計算と実測（シミュレーション）の別を書きます。文中の 018、025、027、033、046 は、値を測った報告（[018](dev/handoffs/018-implementer-to-lead-fix1.md)、[025](dev/handoffs/025-implementer-to-lead-stage4-5.md)、[027](dev/handoffs/027-implementer-to-lead-stage6-7.md)、033、046）を指します。
+設計の正本です。開発段階 0〜9 はすべて実装済みで、記述は [063](dev/handoffs/063-implementer-to-lead-mouse.md) の時点のコードに合わせています。段階 8（改善）の主な記述は 5.2、14.1、16.3、16.6、16.7、18.1 に、段階 9（マウス操作）の主な記述は 16.1 にあり、段階 9 はほかの章でも「段階 9」と示します。性能の数値には、手計算と実測（シミュレーション）の別を書きます。文中の 018、025、027、033、046 は、値を測った報告（[018](dev/handoffs/018-implementer-to-lead-fix1.md)、[025](dev/handoffs/025-implementer-to-lead-stage4-5.md)、[027](dev/handoffs/027-implementer-to-lead-stage6-7.md)、033、046）を指します。
 
 ## 1. 方針と主な判断
 
@@ -1055,11 +1055,11 @@ mouseSteer(dx, dy, full): { x, y }                             // 右と上が�
 | 起きたこと | 移り変わり |
 |---|---|
 | カーソルが円の中で動いた | どの状態からも `active`。ただし、矢印キーを押しているか、指で操縦している間は変えない |
-| カーソルが円の外で動いた | `outside` は `active` に戻り、その位置から効く。`off` は、最初に知った位置から 4 px 以上離れたら `waiting`。ほかは変えない |
+| カーソルが円の外で動いた | `outside` は `active` に戻り、その位置から効く。`off` は、元の位置（最初に知った位置。矢印キーか指に譲った後は、その時の位置）から 4 px 以上離れたら `waiting`。ほかは変えない |
 | 画面の外へ出た | `active` だけが `outside` になる。`waiting` と `off` は変えない |
 | 矢印キーを押した | `off`。離した後も、もう一度円に入るまで効かない。スペースキーでは変えない |
 | 指が操縦の指になった | `off` |
-| 画面の大きさが変わった | `active` と `outside` は `waiting` にして操作を 0 に戻す。`off` は、覚えた位置を忘れる |
+| 画面の大きさが変わった | `active` と `outside` は `waiting` にして操作を 0 に戻す。どの状態でも、覚えた位置を忘れる |
 | `reset`（非表示、ウィンドウが選択から外れた） | `off` |
 | クリック | 変えない |
 
@@ -1075,12 +1075,16 @@ setView(width: number, height: number, time: number): void   // 同じ大きさ�
 mouseMove(x: number, y: number, time: number): void           // 0 ≤ x < width、0 ≤ y < height の外なら mouseLeave と同じ
 mouseLeave(time: number): void
 mouseDown(time: number): void                                 // 左ボタン。tap({ time, step: null }, 0)
-get mouse(): { phase: 'off' | 'waiting' | 'active' | 'outside'; x: number; y: number }
-                                                              // 目印用。x、y は反転する前の mouseSteer の値
+get mouse(): MouseState                                       // 目印用
+
+type MousePhase = 'off' | 'waiting' | 'active' | 'outside'
+interface MouseState { phase: MousePhase; x: number; y: number; angle: number }
+  // x、y は反転する前の mouseSteer の値。angle は中央から見たカーソルの方向（度。右が 0、下が 90、−180〜180）
+  // カーソルの位置が分からない間は、x、y、angle とも 0
 ```
 
-- どれも `saw(time)` を呼ぶ。`setView` が一度も呼ばれていない間の移動は無視する。
-- 状態は通知が届いた時に変え、操作の値は、スワイプと同じく `at(time, …)` で積んで、起きた時刻の刻みから効かせる。`this.steer: { pitch, turn } | null` を加え、`active` では値、`outside` では 0、`waiting` と `off` では `null` を積む。`sample` は `this.swipe ?? this.steer ?? this.keys` を使う。
+- 通知のメソッドは `saw(time)` を呼ぶ（`setView` は大きさが変わったときだけ）。`setView` が一度も呼ばれていない間の移動は無視する。
+- 状態は通知が届いた時に変え、操作の値は、スワイプと同じく `at(time, …)` で積んで、起きた時刻の刻みから効かせる。`this.steer: { pitch, turn } | null` を持ち、`active` では値、`outside` では 0、`waiting` と `off` では `null` を積む。`sample` は `this.swipe ?? this.steer ?? this.keys` を使う。
 - クリックは遅れを付けず、`tapDelays` は 0 になる。カウント中のクリックと、カウント中の位置は、`start` の今の処理（16.6）がそのまま扱う。
 
 **画面のつなぎ方**（`hud.ts`。サンプル飛行では、どれも登録しない）:
@@ -1095,16 +1099,17 @@ get mouse(): { phase: 'off' | 'waiting' | 'active' | 'outside'; x: number; y: nu
 **目印**（`ui/mouseGuide.ts`）。通常の飛行だけに作り、`off` の間は `hidden` にする。位置は画面に固定し、`pointer-events: none` とする。
 
 ```ts
-mouseGuide(): { element: HTMLElement; update(mouse: FlightInput['mouse']): void }   // 描画のたびに呼ぶ
+mouseGuide(): { element: HTMLElement; update(mouse: MouseState): void }   // 描画のたびに呼ぶ
 ```
 
 | 部分 | 見た目 |
 |---|---|
 | 円 | 画面の中央。直径 32 px（操作が 0 の範囲と同じ）、塗りなし。白い 1.5 px の線の外に、暗い 1 px（`rgba(18, 41, 59, 0.5)`）の縁を付け、空でも水面でも見えるようにする。不透明度は 0.6、`waiting` では線を 2.5 px、不透明度を 1 にする |
-| 方向 | 円の縁から、カーソルの方向へ伸びる 3 px の線。色と縁は円と同じ。長さは `24·min(1, hypot(x, y))` px で、中央から 40 px より先には出ない。円の中と `outside` では消す。`waiting` では不透明度を 0.5 にする |
+| 方向 | 円の縁から、`angle` の向きへ伸びる 3 px の線。色と縁は円と同じ。長さは `24·min(1, hypot(x, y))` px で、中央から 40 px より先には出ない。円の中、`outside`、長さが 0 px に丸まる縁のすぐ外では消す。`waiting` では不透明度を 0.5 にする |
 | 促し | `waiting` の間だけ「円に合わせる」。13 px、暗い背景（`.help` と同じ色）に白い文字。左端は中央から右へ 72 px、縦は中央にそろえる |
 
 - カーソルは消さない。線は向きと量だけを示し、カーソルまで伸ばさない。前方の視界を横切らせないため。
+- 線の向きを `x` と `y` から求める案は採らない。別々に ±1 で止まるため、斜めに大きく離れると実際の方向とずれる（1280×720 で右へ 600、下へ 200 px なら、18 度が約 45 度になる）。
 - 反転の設定でも、線はカーソルの実際の方向を示す。機体の状態は読まないため、高度、姿勢、速度は出ない（AC-4-15）。
 - カウントの数字と重なるため、目印はカウントと説明より手前に描く。線だけなので数字は読める。促しは、数字の枠（中央から左右 60 px）の右に出る。幅 375 px でも、右端は中央から約 170 px で収まる（手計算）。
 - 要素は状態か、1 px に丸めた長さと 1 度に丸めた向きが変わったときだけ書き換える。
@@ -1186,7 +1191,7 @@ mouseGuide(): { element: HTMLElement; update(mouse: FlightInput['mouse']): void 
 - 操縦の表示が読める計器と重なるときは、操作の説明と同じ方法（`dials.ts` の `avoidDials`）で、左 12、上 112 と比べ、重なりの少ない方に置く。サンプル 4 機では、3 つの大きさのどれでも重ならない（046）。
 - 中断は、操縦や漕ぐ指が触れやすい下側を避けて置き、画面に指が触れている間は受け付けない。1 回押すとホームへ戻る。確認画面は入れない。「やめる」は、指が触れていても受け付ける。
 - 操作の説明は、飛行の始めに短く出す。同じ内容は、アプリを開いている間に 1 回だけとし、内容が違う機体（漕ぐ、羽ばたく、舵がない）では改めて出す。漕ぐ機体では、折り返しの位置と範囲を数字で案内する。翼があり、漕がず、羽ばたかない機体（滑空機）では、目印の柱と旗だけを数字なしで案内する。計器のない機体に、距離と体力のほかの数字を出さないため（AC-4-15）。
-- 説明の操作の文は、使っている入力で変える（段階 9）。`AppContext` に `controls: 'pc' | 'touch'` を加え、`main.ts` が `window` の `pointerdown`（捕捉の段階。`mouse` は `pc`、ほかは `touch`）と `keydown`（`pc`）で更新する。初期値は `matchMedia('(hover: hover) and (pointer: fine)')` が真なら `pc` とする。飛行の画面を開いた時の値を使い、途中では変えない。文が変われば、同じ機体でも改めて 1 回出る。
+- 説明の操作の文は、使っている入力で変える（段階 9）。`AppContext` に `controls: 'pc' | 'touch'` を持たせ、`main.ts` が `window` の `pointerdown`（捕捉の段階。`mouse` は `pc`、ほかは `touch`）と `keydown`（`pc`）で更新する。初期値は `matchMedia('(hover: hover) and (pointer: fine)')` が真なら `pc` とする。飛行の画面を開いた時の値を使い、途中では変えない。文が変われば、同じ機体でも改めて 1 回出る。
 
 | 文 | `pc` | `touch` |
 |---|---|---|
@@ -1468,7 +1473,7 @@ interface TestApi {
 | 再生 | `play`、`speed`、`seek`、`replay-time`、`view-toggle`、`to-back`。距離、体力、知らせは飛行と同じ |
 | 設定 | `invert-pitch`、`wind-enabled`、`quality`、`to-home` |
 | 段階 8 で加えたもの | ホーム `to-sample`。設定 `turn-distance`（`select`、値は `500`、`1000`、`5000`）。飛行 `countdown`。再生 `to-home`。サンプル飛行 `sample-label`、`abort`（やめる）。サンプル飛行の終わり `sample-distance`、`sample-again`、`to-launch`、`to-home`。操縦の表示 `operation`、`operation-finger`、`operation-text`、`operation-taps`。下端の帯 `command-bar`、補助の段 `command-sub` |
-| 段階 9 で加えるもの | 飛行 `mouse-guide`（全体。`data-phase` に 16.1 の状態を入れる）、`mouse-ring`（円）、`mouse-needle`（方向）、`mouse-prompt`（促し） |
+| 段階 9 で加えたもの | 飛行 `mouse-guide`（全体。`data-phase` に 16.1 の状態を入れる）、`mouse-ring`（円）、`mouse-needle`（方向）、`mouse-prompt`（促し） |
 
 段階 7 までの `data-testid` の名前と意味は、段階 8 でも変えていない（設計の「ホーム」は `to-home`、再生の「戻る」は `to-back`、視界の確認の「戻る」は `to-editor`）。配置のテストは、飛行中を除く全画面で、`command-bar` の位置と高さ、「ホーム」と「戻る」の位置が同じことを、3 つの画面の大きさで比べる。
 
