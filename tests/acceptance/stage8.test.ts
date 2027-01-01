@@ -95,7 +95,8 @@ describe('AC-8-03 AC-8-04 自己記録と、改善前のデータ', () => {
     old.changeSettings({ turnDistance: 1000 });
     old.saveBest(best(999), 1000);
     const again = new AppStorage(m);
-    expect(again.loadSettings()).toEqual({ ...JSON.parse(before.storage['birdman.settings']) as object, turnDistance: 1000 });
+    // 前の版にない項目（段階 10 の音量）は初期値になり、古い項目はすべてそのまま残る
+    expect(again.loadSettings()).toEqual({ ...JSON.parse(before.storage['birdman.settings']) as object, turnDistance: 1000, bgm: 'small', sfx: 'medium' });
     expect(again.loadBests()).toEqual({ 500: record, 1000: best(999), 5000: null });
     expect(again.loadDesigns().map((d) => d.name)).toEqual(names);
     expect(new DraftStore(m).list()).toHaveLength(1);

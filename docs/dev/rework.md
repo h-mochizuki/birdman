@@ -16,3 +16,4 @@
 | 10 | ユーザーの確認 | 要件定義 | 開始前の準備時間、ボタン配置の統一、練習の手段が要件になかった | 要件、受け入れ基準から順に加える | [043](handoffs/043-lead-to-all-improve.md)、[058](handoffs/058-tester-to-lead-final.md)（完了） |
 | 11 | 設計の確認（まとめ役） | 設計 | 「ホーム」「戻る」を左上、操作を下端に置く案で、ユーザーが指摘した「ホームのボタンだけ離れている」状態が残る | 飛行中を除く全画面で、ボタンを下端の 1 本の帯にまとめる | [049](handoffs/049-lead-to-designer-buttons.md)、[050](handoffs/050-designer-to-lead-buttons.md)（設計は完了） |
 | 12 | 改善の判定（047） | 実装 | 指のタップが、リプレイでは触れた時から約 0.15 秒遅れて出る（B-16）。1 px の縦ずれでも「機首上げ」と出る | 触れた時刻を記録する。小さなずれは言葉に出さない | [055](handoffs/055-lead-to-implementer-tap.md)、[058](handoffs/058-tester-to-lead-final.md)（完了） |
+| 13 | テスト（音） | 実装、要件定義 | AC-10-06 が不合格。体力が尽きた後と、自走の発進から約 4 秒間は、飛行に効かないタップでも漕ぎの音が鳴る（B-19） | 漕ぎと数えたタップだけで鳴らす。タップの表示は変えない。受け入れ基準にも例を加える | [071](handoffs/071-tester-to-lead-sound.md)、[074](handoffs/074-lead-to-all-pedal-sound.md)、[076](handoffs/076-implementer-to-lead-pedal-sound.md)、[077](handoffs/077-tester-to-lead-pedal-sound.md)（完了） |
