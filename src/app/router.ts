@@ -1,5 +1,5 @@
 // 画面の切り替え。URL は使わない。
-export type ScreenName = 'home' | 'launch' | 'flight' | 'result' | 'settings' | 'editor' | 'viewCheck' | 'replays' | 'replay';
+export type ScreenName = 'home' | 'launch' | 'flight' | 'result' | 'settings' | 'editor' | 'viewCheck' | 'replays' | 'replay' | 'sample' | 'sampleEnd';
 export interface Screen {
   readonly name: ScreenName;
   readonly element: HTMLElement;

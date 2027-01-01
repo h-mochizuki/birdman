@@ -139,6 +139,23 @@ const VALUES = {
 
 export type Tuning = typeof VALUES;
 
+/** サンプル飛行の自動操縦（docs/design.md 16.7）。飛行の計算には使わない */
+export const SAMPLE_PILOT = {
+  /** 目標の指の位置を決め直す間隔と、指を動かす時間（秒） */
+  period: 1.2, move: 0.15,
+  /** 目標の指の位置を丸める単位 px */
+  grid: 5,
+  glide: { speed: 8.9, speedGain: 0.15, sink: 0.4, sinkGain: 0.3, limit: 0.3, flareHeight: 1.5, flare: 0.3 },
+  prop: {
+    cruise: 10, back: 8, heightGain: 0.1, climbGain: 0.5, limit: 0.4, slow: 7,
+    offsetGain: 0.1, driftGain: 1.4, bankLimit: 5, turnBank: 6, headingGain: 0.3, straight: 20, rollGain: 0.25, rateGain: 2,
+    /** 漕ぐ速さ（毎分）と、発進地点まで残り何 m で漕ぐのをやめるか */
+    rpm: 90, turnRpm: 96, stopBefore: 260,
+  },
+  /** 体を反らし、発進台を離れて flapAfter 秒たってから腕を振る。すぐに振ると、落ちる速さが増えて距離が縮む */
+  dive: { pitch: 1, flapAfter: 0.6, flapEvery: 0.6 },
+};
+
 const deepFreeze = <T>(o: T): T => {
   if (o && typeof o === 'object' && !Object.isFrozen(o)) {
     Object.freeze(o);

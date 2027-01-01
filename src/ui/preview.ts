@@ -4,19 +4,21 @@ import { buildCraft } from '../core/design/build';
 import type { Design, LaunchMethod } from '../core/design/types';
 import { TUNING } from '../core/tuning';
 import type { CraftFrame } from '../core/view';
-import type { Stage } from '../render/scene';
+import { type AppContext, flightRules } from './context';
 
 /** 操作欄に隠れないよう、画面の中心をずらす量。縦の画面は下、横の画面は右に操作欄がある */
-export const panelShift = (aspect: number): { x: number; y: number } => (aspect < 1 ? { x: 0, y: 0.22 } : { x: 0.2, y: 0 });
+export const panelShift = (aspect: number): { x: number; y: number } => (aspect < 1 ? { x: 0, y: 0.29 } : { x: 0.2, y: 0 });
 
 export class Preview {
   private angle = 0.75;
   private time = 0;
   private frameData: CraftFrame;
-  constructor(private readonly stage: Stage, design: Design, method: LaunchMethod) {
+  private readonly stage: AppContext['stage'];
+  constructor(ctx: AppContext, design: Design, method: LaunchMethod) {
+    this.stage = ctx.stage;
     this.frameData = this.standing(design, method);
-    stage.show(design);
-    stage.setCourse(TUNING.rules);
+    this.stage.show(design);
+    this.stage.setCourse(flightRules(ctx));
   }
   set(design: Design, method: LaunchMethod): void {
     this.frameData = this.standing(design, method);

@@ -1,13 +1,14 @@
 // 画面どうしが共有する状態と、画面の移動。
+import { courseSettings } from '../core/course';
 import type { SimOptions } from '../core/physics/sim';
 import type { Design, LaunchMethod } from '../core/design/types';
 import { type Vec3, vec } from '../core/math';
-import type { BestRecord } from '../core/records';
 import type { FlightSession } from '../app/session';
 import type { ReplayStore } from '../app/replayStore';
 import type { Draft, DraftStore } from '../app/drafts';
-import type { AppStorage, Settings } from '../app/storage';
+import type { AppStorage, Bests, Settings } from '../app/storage';
 import type { Replay } from '../core/replay';
+import { type Tuning, makeTuning } from '../core/tuning';
 import type { Stage } from '../render/scene';
 import type { EditorState } from './editor/state';
 
@@ -17,7 +18,8 @@ export interface AppContext {
   readonly replays: ReplayStore;
   readonly drafts: DraftStore;
   settings: Settings;
-  best: BestRecord | null;
+  /** 折り返しの距離ごとの自己記録 */
+  bests: Bests;
   design: Design;
   /** 保存した機体。新しい順 */
   designs: Design[];
@@ -28,6 +30,8 @@ export interface AppContext {
   /** 自動テストが次の発進に使う指定 */
   testOptions: Pick<SimOptions, 'wind' | 'tuning' | 'effects'>;
   timeScale: number;
+  /** 発進前に数える秒数 */
+  readonly countdown: number;
   /** すでに出した操作の説明。操作の方法が違う機体では、改めて出す */
   helped: Set<string>;
   goHome(): void;
@@ -36,6 +40,9 @@ export interface AppContext {
   goResult(session: FlightSession): void;
   /** 結果の画面を開き直す。リプレイから戻るときに使う */
   showResult(session: FlightSession, replay: Replay | null, isNewBest: boolean): void;
+  /** 選んでいるサンプル機の、自動操縦の飛行を見せる */
+  goSample(): void;
+  goSampleEnd(session: FlightSession): void;
   goReplays(): void;
   /** back が list なら一覧へ、そうでなければその処理で戻る */
   goReplay(replay: Replay, back: 'list' | (() => void)): void;
@@ -51,6 +58,13 @@ export interface AppContext {
   /** ほかの機体を元にしたか、保存した機体か（一から作る案内を出さない） */
   isDerived(id: string): boolean;
 }
+/** 次の発進に使う調整値。設定の折り返しの距離に、自動テストの指定を重ねる */
+export const flightTuning = (ctx: Pick<AppContext, 'settings' | 'testOptions'>): NonNullable<SimOptions['tuning']> => {
+  const { tuning } = ctx.testOptions;
+  return { ...tuning, rules: { ...courseSettings(ctx.settings.turnDistance), ...tuning?.rules } };
+};
+export const flightRules = (ctx: Pick<AppContext, 'settings' | 'testOptions'>): Tuning['rules'] => makeTuning(flightTuning(ctx)).rules;
+
 export const newDesignId = (): string => `design-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
 export const METHODS: readonly { id: LaunchMethod; name: string; note: string }[] = [

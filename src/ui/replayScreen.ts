@@ -2,13 +2,17 @@
 import { buildCraft } from '../core/design/build';
 import { instrumentText, instrumentValues, readableInstruments } from '../core/instruments';
 import { applyDamage } from '../core/physics/loads';
+import { OperationLog } from '../core/operation';
 import { type Replay, type ReplayFrame, ReplayPlayer } from '../core/replay';
 import { attitudeDeg, clamp, DEG } from '../core/math';
 import { type ViewCamera, pilotCamera } from '../core/view';
 import type { Screen } from '../app/router';
+import { commandBar } from './commandBar';
 import type { AppContext } from './context';
+import { avoidDials } from './dials';
 import { button, el } from './dom';
 import { flightInfo } from './flightInfo';
+import { type OperationShown, operationPanel } from './operationPanel';
 
 const SPEEDS = [1, 2, 4] as const;
 export interface ReplayScreen extends Screen {
@@ -16,9 +20,11 @@ export interface ReplayScreen extends Screen {
   state(): { frame: ReplayFrame; view: 'pilot' | 'outside' };
   /** 操縦者から読める計器と、その値。外からの視点では空 */
   readable(): { partId: string; text: string }[];
+  /** 操縦の表示の内容。操縦の記録がなければ null */
+  operation(): OperationShown | null;
 }
 
-export const replayScreen = (ctx: AppContext, replay: Replay, back: { text: string; run(): void }): ReplayScreen => {
+export const replayScreen = (ctx: AppContext, replay: Replay, back: () => void): ReplayScreen => {
   const player = new ReplayPlayer(replay);
   const { design } = replay;
   ctx.stage.show(design);
@@ -33,6 +39,9 @@ export const replayScreen = (ctx: AppContext, replay: Replay, back: { text: stri
   let heading: number | null = null;
   let frame = player.at(0);
 
+  const operations = replay.operation ? OperationLog.unpack(replay.operation.data, replay.operation.count) : null;
+  const operation = operationPanel(design, replay.operation?.invertPitch ?? false);
+  let placed = 0;
   const info = flightInfo(design);
   const clock = el('span', { class: 'clock', testid: 'replay-time' });
   const ending = replay.result.outcome === 'retired' ? 'リタイア' : '着水';
@@ -54,13 +63,14 @@ export const replayScreen = (ctx: AppContext, replay: Replay, back: { text: stri
     fast.textContent = `${SPEEDS[speed]} 倍`;
   });
   fast.setAttribute('aria-label', '再生の速さ');
-  const toggle = button('操縦者の視点', 'view-toggle', () => { mode = mode === 'pilot' ? 'outside' : 'pilot'; sync(); });
+  const toggle = button('操縦席から', 'view-toggle', () => { mode = mode === 'pilot' ? 'outside' : 'pilot'; sync(); });
   const sync = (): void => {
     play.textContent = playing ? '停止' : '再生';
-    toggle.textContent = mode === 'pilot' ? '外からの視点' : '操縦者の視点';
+    toggle.textContent = mode === 'pilot' ? '外から' : '操縦席から';
     seek.value = String(time);
     clock.textContent = `${time.toFixed(1)} / ${player.endTime.toFixed(1)} 秒${time >= player.endTime ? `・${ending}` : ''}`;
     info.update({ ...frame, lastCrossing: player.crossingAt(time) });
+    operation.update(operations?.at(time) ?? null);
   };
 
   const area = el('div', { class: 'flight-view', testid: 'replay-view' });
@@ -85,11 +95,11 @@ export const replayScreen = (ctx: AppContext, replay: Replay, back: { text: stri
     orbit.zoom = clamp(orbit.zoom * Math.exp(-e.deltaY * 0.001), 0.3, 4);
   }, { passive: false });
 
-  const element = el('main', { class: 'screen replay' }, area, ...info.elements,
-    button(back.text, 'to-back', back.run, 'abort'),
-    el('section', { class: 'replay-bar' },
-      el('div', { class: 'replay-title' }, el('strong', {}, design.name), clock), seek,
-      el('div', { class: 'replay-buttons' }, play, fast, toggle)));
+  const element = el('main', { class: 'screen replay' }, area, ...info.elements, operation.element,
+    commandBar({
+      home: () => ctx.goHome(), back: { testid: 'to-back', run: back }, center: [fast, toggle], primary: play,
+      sub: [el('div', { class: 'replay-title' }, el('strong', {}, design.name), clock), seek],
+    }));
 
   const pilotView = (): ViewCamera => pilotCamera(frame, design.pilot.posture, ctx.stage.aspect);
   const follow = (elapsed: number): number => {
@@ -105,12 +115,17 @@ export const replayScreen = (ctx: AppContext, replay: Replay, back: { text: stri
     name: 'replay', element,
     view: () => (mode === 'pilot' ? pilotView() : ctx.stage.view()),
     state: () => ({ frame, view: mode }),
+    operation: () => operation.shown(),
     readable: () => {
       if (mode === 'outside') return [];
       const { lost } = applyDamage(buildCraft(design), frame.broken);
       return readableInstruments(design, ctx.stage.aspect, lost).map((p) => ({ partId: p.id, text: instrumentText(p.kind, instrumentValues(frame)) }));
     },
     frame: (elapsed, now) => {
+      if (placed !== ctx.stage.aspect) {
+        placed = ctx.stage.aspect;
+        avoidDials(design, placed, operation.element, 'left');
+      }
       if (playing) {
         move(time + Math.min(elapsed, 0.25) * SPEEDS[speed]! * ctx.timeScale);
         if (time >= player.endTime) playing = false;

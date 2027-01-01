@@ -2,6 +2,7 @@ import '../ui/style.css';
 import { instrumentText, instrumentValues, readableInstruments } from '../core/instruments';
 import { SAMPLES, SAMPLE_GLIDER } from '../core/design/samples';
 import { copyDesign } from '../core/design/edit';
+import { TURN_DISTANCES } from '../core/course';
 import { vec } from '../core/math';
 import { updateBest } from '../core/records';
 import { makeTuning } from '../core/tuning';
@@ -16,6 +17,7 @@ import { type FlightScreen, flightScreen } from '../ui/hud';
 import { launchScreen } from '../ui/launchScreen';
 import { replayListScreen } from '../ui/replayList';
 import { type ReplayScreen, replayScreen } from '../ui/replayScreen';
+import { sampleEndScreen } from '../ui/sampleEnd';
 import { resultScreen } from '../ui/result';
 import { settingsScreen } from '../ui/settings';
 import { type ViewCheckScreen, viewCheckScreen } from '../ui/viewCheck';
@@ -24,7 +26,7 @@ import { ReplayStore } from './replayStore';
 import { type Screen, Router } from './router';
 import type { FlightSession } from './session';
 import { AppStorage, MAX_DESIGNS, browserStore } from './storage';
-import { installTestHook } from './testHook';
+import { countdownSeconds, installTestHook } from './testHook';
 
 const uiRoot = document.getElementById('ui')!;
 
@@ -63,8 +65,10 @@ const start = (): void => {
   /** ほかのタブが保存した内容を取り込む */
   const refresh = (): void => {
     ctx.designs = storage.loadDesigns();
-    const best = storage.loadBest();
-    if (best && (!ctx.best || best.distance > ctx.best.distance)) ctx.best = best;
+    for (const d of TURN_DISTANCES) {
+      const [best, now] = [storage.loadBest(d), ctx.bests[d]];
+      if (best && (!now || best.distance > now.distance)) ctx.bests[d] = best;
+    }
     const now = ctx.designs.find((d) => d.id === ctx.design.id);
     if (now) ctx.design = now;
     else if (!SAMPLES.some((s) => s.id === ctx.design.id)) ctx.design = SAMPLE_GLIDER;
@@ -80,23 +84,23 @@ const start = (): void => {
   };
 
   const ctx: AppContext = {
-    stage, storage, replays, drafts, settings: storage.loadSettings(), best: storage.loadBest(),
+    stage, storage, replays, drafts, settings: storage.loadSettings(), bests: storage.loadBests(), countdown: countdownSeconds(window.location.search),
     design: SAMPLE_GLIDER, designs: storage.loadDesigns(), editor: null, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: new Set(),
     goHome: () => { flight = null; last = null; refresh(); show(homeScreen(ctx)); flushNotices(); },
     goLaunch: () => { flight = null; last = null; show(launchScreen(ctx)); },
     goFlight: () => { flight = flightScreen(ctx); last = flight.session; show(flight); },
+    goSample: () => { flight = flightScreen(ctx, true); last = flight.session; show(flight); },
+    goSampleEnd: (session) => { flight = null; show(sampleEndScreen(ctx, session)); },
     goResult: (session) => {
       flight = null;
       const info = { id: `replay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, date: new Date().toISOString() };
       const recorded = session.replay(info);
       refresh();
-      const before = ctx.best;
-      const after = updateBest(before, session.sim.result!, makeTuning(ctx.testOptions.tuning).rules, {
+      const before = ctx.bests[session.course];
+      const after = updateBest(before, session.sim.result!, makeTuning(session.options.tuning).rules, {
         designName: session.design.name, method: session.method, date: info.date,
       });
-      if (after !== before) {
-        ctx.best = after && storage.saveBest(after);
-      }
+      if (after !== before) ctx.bests[session.course] = after && storage.saveBest(after, session.course);
       if (recorded) {
         void replays.save(recorded).then((ok) => {
           if (ok) return;
@@ -110,7 +114,7 @@ const start = (): void => {
     showResult: (session, recorded, isNew) => show(resultScreen(ctx, session, recorded, isNew)),
     goReplays: () => show(replayListScreen(ctx)),
     goReplay: (recorded, back) => {
-      replay = replayScreen(ctx, recorded, back === 'list' ? { text: '一覧', run: () => ctx.goReplays() } : { text: '結果', run: back });
+      replay = replayScreen(ctx, recorded, back === 'list' ? () => ctx.goReplays() : back);
       show(replay);
     },
     goSettings: () => show(settingsScreen(ctx)),
@@ -167,6 +171,8 @@ const start = (): void => {
     setOptions: (o) => { ctx.testOptions = o; },
     pose: () => replay?.state().frame ?? check?.pose() ?? last?.state ?? null,
     gate: () => stage.gate(),
+    countdown: () => flight?.session.remaining ?? null,
+    operation: () => replay?.operation() ?? flight?.operation() ?? null,
     replayState: () => {
       if (!replay) return null;
       const { frame, view } = replay.state();

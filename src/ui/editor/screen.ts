@@ -10,6 +10,7 @@ import { TUNING } from '../../core/tuning';
 import type { Screen } from '../../app/router';
 import type { AppContext } from '../context';
 import { newDesignId } from '../context';
+import { commandBar } from '../commandBar';
 import { askDialog } from '../dialog';
 import { button, el } from '../dom';
 import type { Field } from './fields';
@@ -99,16 +100,14 @@ export const editorScreen = (ctx: AppContext, state: EditorState): Screen => {
     ctx.goLaunch();
   };
   const element = el('main', { class: 'screen editor' }, area,
-    el('header', { class: 'editor-bar' },
-      button('戻る', 'to-home', back), undo,
-      button('保存', 'save', () => { save(); }), button('保存して飛ぶ', 'fly', fly, 'primary')),
     message,
     el('div', { class: 'editor-views', role: 'group', 'aria-label': '見る向き' },
       ...VIEWS.map((v) => button(v.name, `view-${v.id}`, () => { view.yaw = v.yaw; view.pitch = v.pitch; view.zoom = fit(); }))),
     el('section', { class: 'editor-panel' },
       el('div', { class: 'summary' },
         el('span', {}, '総重量', mass), el('span', {}, '重心 ', cgState, cg), el('span', {}, '翼面積', wing)),
-      el('nav', { class: 'tabs' }, ...tabs.map((x) => x.node)), body));
+      el('nav', { class: 'tabs' }, ...tabs.map((x) => x.node)), body),
+    commandBar({ home: back, center: [undo, button('保存', 'save', () => { save(); })], primary: button('保存して飛ぶ', 'fly', fly, 'primary') }));
 
   /** 機体の形と、つねに出す値を更新する */
   const show = (): void => {

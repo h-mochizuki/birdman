@@ -203,23 +203,24 @@ export class Environment {
       if (o instanceof THREE.InstancedMesh) o.dispose();
     });
     this.course.clear();
-    this.fog.near = Math.max(250, rules.turnDistance / 3); // 目印が霧で見えなくならないようにする
+    this.fog.near = Math.min(500, Math.max(250, rules.turnDistance / 3)); // 500 m 手前で目印が霧にかからず、遠景の見え方も変わらないようにする
     this.addBuoys(rules.turnDistance);
     this.addGate(rules);
   }
-  /** 折り返しより手前だけに置く。先に数字があると、記録する距離と食い違う */
+  /** 2000 m までは 100 m ごと、その先は 500 m ごと。折り返しより手前だけに置く。先に数字があると、記録する距離と食い違う */
   private addBuoys(turnDistance: number): void {
-    const count = Math.min(20, Math.ceil(turnDistance / 100 - 1e-9) - 1);
-    if (count < 1) return;
-    const buoys = new THREE.InstancedMesh(new THREE.SphereGeometry(0.8, 12, 8), lambert(0xf26b21), count * 2);
+    const at: number[] = [];
+    for (let d = 100; d < turnDistance - 1e-6; d += d < 2000 ? 100 : 500) at.push(d);
+    if (at.length === 0) return;
+    const buoys = new THREE.InstancedMesh(new THREE.SphereGeometry(0.8, 12, 8), lambert(0xf26b21), at.length * 2);
     const m = new THREE.Matrix4();
-    for (let i = 0; i < count; i++) {
+    for (const [i, d] of at.entries()) {
       for (const [k, x] of [-18, 18].entries()) {
-        m.makeTranslation(x, 0.3, -(i + 1) * 100);
+        m.makeTranslation(x, 0.3, -d);
         buoys.setMatrixAt(i * 2 + k, m);
       }
-      const s = label(`${(i + 1) * 100}`);
-      s.position.set(18, 3, -(i + 1) * 100);
+      const s = label(`${d}`);
+      s.position.set(18, 3, -d);
       this.course.add(s);
     }
     this.course.add(buoys);

@@ -9,7 +9,7 @@ export type Sampler = (time: number) => Input;
 export class FixedRunner {
   private rest = 0;
   private steps = 0;
-  constructor(private readonly sim: Pick<Simulation, 'step' | 'result'>, private readonly onStep: () => void = () => {}) {}
+  constructor(private readonly sim: Pick<Simulation, 'step' | 'result'>, private readonly onStep: (input: Input) => void = () => {}) {}
 
   /** 経過秒だけ進め、進めた刻みの数を返す。sampler は、その刻みの開始時刻の操作を返す */
   advance(elapsed: number, sampler: Sampler): number {
@@ -18,10 +18,11 @@ export class FixedRunner {
     // 1/60 や 1/30 の足し算の誤差で、刻みが 1 つずれないようにする
     while (this.rest >= STEP - 1e-9 && !this.sim.result) {
       this.rest -= STEP;
-      this.sim.step(sampler(this.steps * STEP));
+      const input = sampler(this.steps * STEP);
+      this.sim.step(input);
       this.steps++;
       n++;
-      this.onStep();
+      this.onStep(input);
     }
     return n;
   }

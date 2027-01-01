@@ -1,9 +1,11 @@
 // 保存したリプレイの一覧。選ぶと再生し、1 件ずつ消せる。
 import type { ReplaySummary } from '../app/replayStore';
 import type { Screen } from '../app/router';
+import { turnDistanceText } from '../core/course';
 import { MAX_REPLAYS } from '../core/replay';
 import { type AppContext, methodName } from './context';
 import { askDialog } from './dialog';
+import { commandBar } from './commandBar';
 import { button, el, meters } from './dom';
 import { Preview } from './preview';
 
@@ -14,13 +16,13 @@ const dateText = (iso: string): string => {
 };
 
 export const replayListScreen = (ctx: AppContext): Screen => {
-  const preview = new Preview(ctx.stage, ctx.design, 'push');
+  const preview = new Preview(ctx, ctx.design, 'push');
   const list = el('div', { class: 'list', testid: 'replay-list' }, el('p', { class: 'muted' }, '読み込んでいます…'));
   const message = el('p', { class: 'muted', role: 'status', testid: 'replay-message' });
   const element = el('main', { class: 'screen with-panel' },
     el('header', { class: 'title small' }, el('h1', {}, 'リプレイ'), el('p', {}, `新しいフライトを ${MAX_REPLAYS} 件まで残します。`)),
-    el('section', { class: 'panel' }, message, list,
-      el('div', { class: 'actions' }, button('ホーム', 'to-home', () => ctx.goHome(), 'primary'))),
+    el('section', { class: 'panel' }, message, list),
+    commandBar({ home: () => ctx.goHome() }),
   );
   let opening = false;
   const open = async (s: ReplaySummary): Promise<void> => {
@@ -47,7 +49,7 @@ export const replayListScreen = (ctx: AppContext): Screen => {
     list.replaceChildren(...items.map((s) => el('div', { class: 'replay-row' },
       el('button', { type: 'button', class: 'card', testid: `replay-${s.id}`, onclick: () => { void open(s); } },
         el('strong', {}, `${meters(s.distance)}　${s.designName}`),
-        el('span', {}, `${dateText(s.date)}・${methodName(s.method)}・${s.time.toFixed(0)} 秒${s.retired ? '・リタイア' : ''}`)),
+        el('span', {}, `${dateText(s.date)}・${methodName(s.method)}・${s.time.toFixed(0)} 秒・折り返し ${turnDistanceText(s.turnDistance)}${s.retired ? '・リタイア' : ''}`)),
       button('消す', `delete-replay-${s.id}`, () => remove(s), 'danger'))));
   };
   let left = false;

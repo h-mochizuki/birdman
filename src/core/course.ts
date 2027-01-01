@@ -1,11 +1,21 @@
 // 記録する距離と折り返し（docs/design.md 14 章）。発進地点は、発進台の先端の真下の水面（原点）で、コースの前方は −Z。
 import { DEG, type Quat, type Vec3, clamp, rotate, vec } from './math';
+import { TUNING } from './tuning';
 
 /** 折り返しの線を、発進地点の側から越えた記録。x は目印からの横のずれ（右が正） */
 export interface TurnCrossing { time: number; x: number; passed: boolean }
 export interface CourseState { turned: boolean; lastCrossing: TurnCrossing | null }
 /** 折り返しまでの距離と、通過とみなす左右の範囲 m */
 export interface CourseRules { turnDistance: number; turnHalfWidth: number }
+
+/** 設定画面で選べる、折り返しの距離 m */
+export type TurnDistance = 500 | 1000 | 5000;
+export const TURN_DISTANCES: readonly TurnDistance[] = [500, 1000, 5000];
+export const isTurnDistance = (v: unknown): v is TurnDistance => (TURN_DISTANCES as readonly unknown[]).includes(v);
+export const turnDistanceText = (d: number): string => (d >= 1000 ? `${d / 1000} km` : `${d} m`);
+/** 選んだ距離で飛ぶときの rules の値。遠いときは、往復できるように飛行時間の上限を延ばす */
+export const courseSettings = (d: TurnDistance): { turnDistance: number; maxFlightTime: number } =>
+  ({ turnDistance: d, maxFlightTime: Math.max(TUNING.rules.maxFlightTime, 0.4 * d) });
 
 /** 範囲の端ちょうどを、計算の丸めで外にしないための値 */
 const EDGE = 1e-6;

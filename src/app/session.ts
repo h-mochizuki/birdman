@@ -1,8 +1,11 @@
 // 1 回のフライトを、実時間と操作につなぐ。画面には依存しない。
 import { lerp, lerpVec, slerp } from '../core/math';
+import type { TurnDistance } from '../core/course';
 import type { Design, LaunchMethod } from '../core/design/types';
-import { type SimOptions, type SimState, type Simulation, createSimulation } from '../core/physics/sim';
+import { OperationLog } from '../core/operation';
+import { type Input, type SimOptions, type SimState, type Simulation, createSimulation } from '../core/physics/sim';
 import { type Replay, ReplayRecorder } from '../core/replay';
+import { createSamplePilot } from '../core/samplePilot';
 import { makeTuning } from '../core/tuning';
 import type { CraftFrame } from '../core/view';
 import type { FlightInput } from './input';
@@ -10,24 +13,43 @@ import { FixedRunner, MAX_FRAME, STEP } from './loop';
 
 interface Snapshot { state: SimState; pedalAngle: number; propAngle: number }
 
+/** countdown は発進前に数える秒数、course は折り返しの距離、sample はサンプル飛行（自動操縦で飛び、記録しない） */
+export interface SessionExtra { countdown?: number; course?: TurnDistance; sample?: boolean }
+
 export class FlightSession {
   readonly sim: Simulation;
+  /** 発進したときの折り返しの距離。飛んだ後に設定を変えても、この距離の記録と比べる */
+  readonly course: TurnDistance;
+  readonly sample: boolean;
+  /** サンプル飛行の、これまでの操作 */
+  readonly operations: OperationLog | null;
   private readonly runner: FixedRunner;
-  private readonly recorder: ReplayRecorder;
+  private readonly recorder: ReplayRecorder | null;
+  private readonly pilot: ((s: SimState) => Input) | null;
+  /** 発進までの残り（秒） */
+  private wait: number;
   private before: Snapshot;
   private now: Snapshot;
 
   constructor(
     readonly design: Design, readonly method: LaunchMethod, readonly options: SimOptions, private readonly input: FlightInput,
+    extra: SessionExtra = {},
   ) {
     this.sim = createSimulation(design, method, options);
+    this.course = extra.course ?? 500;
+    this.sample = extra.sample === true;
+    this.wait = extra.countdown ?? 0;
     this.now = { state: this.sim.state, pedalAngle: 0, propAngle: 0 };
     this.before = this.now;
-    this.recorder = new ReplayRecorder(design, method, makeTuning(options.tuning).rules, this.now.state);
-    this.runner = new FixedRunner(this.sim, () => {
+    this.pilot = this.sample ? createSamplePilot(design) : null;
+    this.operations = this.sample ? new OperationLog() : null;
+    this.recorder = this.sample ? null : new ReplayRecorder(design, method, makeTuning(options.tuning).rules, this.now.state, input.invertPitch);
+    let steps = 0;
+    this.runner = new FixedRunner(this.sim, (done) => {
       const { state } = this.sim;
       const turn = (rpm: number): number => ((rpm * 2 * Math.PI) / 60) * STEP;
-      this.recorder.step(state);
+      this.recorder?.step(state, done);
+      this.operations?.add(steps++, done);
       this.before = this.now;
       this.now = {
         state, pedalAngle: this.now.pedalAngle + turn(state.pedalRpm), propAngle: this.now.propAngle + turn(state.propRpm),
@@ -35,25 +57,42 @@ export class FlightSession {
     });
   }
   get state(): SimState { return this.now.state; }
+  /** 発進までの残り（秒）。カウント中でなければ null */
+  get remaining(): number | null { return this.wait > 0 ? this.wait : null; }
+  /** カウント中に表示する数 */
+  get counting(): number | null { return this.wait > 0 ? Math.ceil(this.wait - 1e-6) : null; }
   private recorded: Replay | null = null;
-  /** 終わったフライトの記録。最初に求めたときの id と日時を使い続ける */
+  /** 終わったフライトの記録。最初に求めたときの id と日時を使い続ける。サンプル飛行にはない */
   replay(info: { id: string; date: string }): Replay | null {
-    if (this.sim.result) this.recorded ??= this.recorder.finish(this.sim.result, info);
+    if (this.sim.result) this.recorded ??= this.recorder?.finish(this.sim.result, info) ?? null;
     return this.recorded;
   }
+  private control(wall: number): Input { return this.pilot ? this.pilot(this.now.state) : this.input.sample(wall, STEP); }
 
   /** 実時間 elapsed 秒の分を進める。wall は現在時刻（ミリ秒）、scale は時間の倍率 */
   advanceReal(elapsed: number, wall: number, scale: number): void {
     if (scale <= 0) return;
-    const real = Math.min(MAX_FRAME, elapsed);
+    let time = Math.min(MAX_FRAME, elapsed) * scale;
+    if (this.wait > 0) {
+      const used = Math.min(this.wait, time);
+      this.wait -= used;
+      time -= used;
+      if (this.wait > 1e-9) return;
+      this.wait = 0;
+      this.input.start(wall - (time / scale) * 1000);
+    }
     // 前の描画から持ち越した分だけ、刻みの時刻は早い
-    const start = wall - (real + this.runner.remainder / scale) * 1000;
+    const start = wall - ((time + this.runner.remainder) / scale) * 1000;
     let k = 0;
-    this.runner.advance(real * scale, () => this.input.sample(start + (++k * STEP * 1000) / scale, STEP));
+    this.runner.advance(time, () => this.control(start + (++k * STEP * 1000) / scale));
   }
-  /** 描画を待たずに進める。待っているタップは最初の刻みで数える */
+  /** 描画を待たずに進める。カウント中なら、残りを飛ばして発進する。待っているタップは最初の刻みで数える */
   advanceBy(seconds: number): void {
-    this.runner.advance(seconds, () => this.input.sample(Infinity, STEP));
+    if (this.wait > 0) {
+      this.wait = 0;
+      this.input.start();
+    }
+    this.runner.advance(seconds, () => this.control(Infinity));
   }
 
   /** 直前の 2 つの状態の間を補った、描画用の 1 コマ */

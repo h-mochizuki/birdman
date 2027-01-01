@@ -18,6 +18,10 @@ export interface TestSource {
   readableInstruments(): { partId: string; text: string }[];
   /** 描いている折り返しの柱の、水面での位置 */
   gate(): { name: 'center' | 'left' | 'right'; position: Vec3 }[];
+  /** 発進前のカウントの残り（秒）。カウント中でなければ null */
+  countdown(): number | null;
+  /** 操縦の表示の内容。表示がないか、記録がなければ null */
+  operation(): { finger: { x: number; y: number } | null; text: string; tapCount: number; tapAges: number[] } | null;
   replayState(): { time: number; position: Vec3; q: Quat; broken: BreakEvent[]; view: 'pilot' | 'outside' } | null;
 }
 export interface TestApi extends Omit<TestSource, 'gate'> {
@@ -26,9 +30,16 @@ export interface TestApi extends Omit<TestSource, 'gate'> {
   /** 折り返しの柱の世界座標と、画面での位置 */
   turnGate(): { name: 'center' | 'left' | 'right'; position: Vec3; x: number; y: number; visible: boolean }[];
 }
+const COUNTDOWN = 3;
 declare global {
   interface Window { __birdman?: TestApi }
 }
+/** ?test=1 のときだけ、発進前のカウントの秒数を URL の countdown（0〜3）で変えられる */
+export const countdownSeconds = (search: string): number => {
+  const q = new URLSearchParams(search);
+  const n = q.get('test') === '1' ? Number.parseFloat(q.get('countdown') ?? '') : NaN;
+  return Number.isFinite(n) ? Math.min(COUNTDOWN, Math.max(0, n)) : COUNTDOWN;
+};
 const copy = <T>(v: T): T => structuredClone(v);
 
 export const installTestHook = (source: TestSource): void => {
@@ -47,6 +58,8 @@ export const installTestHook = (source: TestSource): void => {
     },
     pose: () => copy(source.pose()),
     readableInstruments: () => source.readableInstruments(),
+    countdown: () => source.countdown(),
+    operation: () => copy(source.operation()),
     replayState: () => copy(source.replayState()),
     turnGate: () => source.gate().map((g) => ({ ...g, ...projectPoint(g.position, source.camera()) })),
   };

@@ -2,9 +2,11 @@ import { emptyDesign } from '../core/design/edit';
 import { PART_NAMES } from '../core/design/names';
 import { SAMPLES } from '../core/design/samples';
 import type { Design } from '../core/design/types';
+import { turnDistanceText } from '../core/course';
 import type { Screen } from '../app/router';
 import { type AppContext, methodName, newDesignId } from './context';
 import { askDialog } from './dialog';
+import { commandBar } from './commandBar';
 import { button, el, meters } from './dom';
 import { Preview } from './preview';
 
@@ -22,7 +24,7 @@ const describe = (d: Design): string => {
 };
 
 export const homeScreen = (ctx: AppContext): Screen => {
-  const preview = new Preview(ctx.stage, ctx.design, 'push');
+  const preview = new Preview(ctx, ctx.design, 'push');
   const cards = [...ctx.designs, ...SAMPLES].map((d: Design) => {
     const card = el('button', { type: 'button', class: 'card', testid: `craft-${d.id}`, onclick: () => select(d) },
       el('strong', {}, d.name), el('span', {}, NOTES[d.id] ?? describe(d)));
@@ -34,8 +36,12 @@ export const homeScreen = (ctx: AppContext): Screen => {
     for (const c of cards) c.card.setAttribute('aria-pressed', String(c.d.id === d.id));
     const sample = SAMPLES.some((s) => s.id === d.id);
     edit.textContent = sample ? '写して改造' : '設計を直す';
-    if (sample) remove.remove(); else edit.after(remove);
+    // 使えないボタンは、画面から取り除く
+    if (sample) { remove.remove(); settings.after(watch); } else { watch.remove(); replays.after(remove); }
   };
+  const settings = button('設定', 'to-settings', () => ctx.goSettings());
+  const replays = button('リプレイ', 'to-replays', () => ctx.goReplays());
+  const watch = button('サンプル飛行', 'to-sample', () => ctx.goSample());
   const edit = button('設計を直す', 'to-editor', () => ctx.goEditor(ctx.design));
   const remove = button('削除', 'delete-design', () => {
     const d = ctx.design;
@@ -52,22 +58,26 @@ export const homeScreen = (ctx: AppContext): Screen => {
       { text: '残す', testid: 'keep-draft' },
       { text: '捨てる', testid: 'confirm-discard-draft', kind: 'danger', run: () => { ctx.drafts.remove(draft.design.id); ctx.goHome(); } },
     ]))) : null;
-  const best = ctx.best;
+  const { turnDistance } = ctx.settings;
+  const best = ctx.bests[turnDistance];
   const element = el('main', { class: 'screen with-panel' },
-    el('header', { class: 'title' }, el('h1', {}, 'birdman'), el('p', {}, '琵琶湖で、どこまで飛べるか。'),
-      button('設定', 'to-settings', () => ctx.goSettings(), 'corner')),
+    el('header', { class: 'title' }, el('h1', {}, 'birdman'), el('p', {}, '琵琶湖で、どこまで飛べるか。')),
     el('section', { class: 'panel' },
       el('div', { class: 'best' },
         el('div', { class: 'best-text' },
-          el('span', {}, '自己記録'),
+          el('span', {}, `自己記録（折り返し ${turnDistanceText(turnDistance)}）`),
           el('b', { testid: 'best' }, best ? meters(best.distance) : 'まだなし'),
-          best && el('small', {}, `${best.designName}・${methodName(best.method)}`)),
-        button('リプレイ', 'to-replays', () => ctx.goReplays())),
+          best && el('small', {}, `${best.designName}・${methodName(best.method)}`))),
       resume,
-      el('div', { class: 'list', role: 'group', 'aria-label': '機体' }, ...cards.map((c) => c.card)),
-      el('div', { class: 'actions sub' }, edit, button('一から作る', 'new-design', () => ctx.goEditor(emptyDesign(newDesignId()), 'empty'))),
-      el('div', { class: 'actions' },
-        button('この機体で飛ぶ', 'to-launch', () => ctx.goLaunch(), 'primary'))),
+      el('div', { class: 'list', role: 'group', 'aria-label': '機体' }, ...cards.map((c) => c.card))),
+    commandBar({
+      center: [settings],
+      sub: [
+        edit, button('一から作る', 'new-design', () => ctx.goEditor(emptyDesign(newDesignId()), 'empty')),
+        replays,
+      ],
+      primary: button('この機体で飛ぶ', 'to-launch', () => ctx.goLaunch(), 'primary'),
+    }),
   );
   select(ctx.design);
   queueMicrotask(() => cards.find((c) => c.d.id === ctx.design.id)?.card.scrollIntoView({ block: 'nearest' }));

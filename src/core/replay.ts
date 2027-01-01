@@ -4,14 +4,15 @@ import type { BreakEvent } from './design/build';
 import type { Design, LaunchMethod } from './design/types';
 import { validateDesign } from './design/validate';
 import { type Quat, type Vec3, clamp, lerp, lerpVec, quatNormalize, slerp, vec } from './math';
-import type { FlightResult, SimState } from './physics/sim';
+import type { FlightResult, Input, SimState } from './physics/sim';
+import { type OperationData, OperationLog, parseOperation } from './operation';
 import type { CraftFrame } from './view';
 
 export const REPLAY_RATE = 20;
 /** 記録の間隔（物理の刻みの数） */
 const EVERY = 6;
-/** 1 件の記録のコマ数の上限。飛行時間の上限（900 秒）より十分に長い */
-const MAX_FRAMES = 40000;
+/** 1 件の記録のコマ数の上限。飛行時間の上限（折り返し 5 km の 2000 秒、40001 コマ）より長い */
+const MAX_FRAMES = 45000;
 
 export type ReplayEvent =
   | { time: number; kind: 'takeoff' | 'end' }
@@ -25,6 +26,8 @@ export interface Replay {
   events: ReplayEvent[];
   /** 1 コマずつ順に詰めた値。形は writeFrame と readFrame */
   frames: ArrayBuffer;
+  /** 操縦の記録。段階 7 までの版で飛んだ記録にはない */
+  operation?: OperationData;
 }
 /** 記録する 1 コマ */
 interface Sample {
@@ -99,11 +102,13 @@ export class ReplayRecorder {
   private steps = 0;
   private last: SimState;
   private readonly events: ReplayEvent[] = [];
+  private operations: OperationLog | null = null;
 
-  /** state は、助走を始める前の状態 */
+  /** state は、助走を始める前の状態。invertPitch は、上下スワイプの反転の設定 */
   constructor(
     private readonly design: Design, private readonly method: LaunchMethod,
     private readonly rules: { turnDistance: number; turnHalfWidth: number }, state: SimState,
+    private readonly invertPitch = false,
   ) {
     this.bytes = frameBytes(state.controls.length, state.wingFlex.length);
     this.last = state;
@@ -119,8 +124,10 @@ export class ReplayRecorder {
     writeFrame(new Cursor(this.view, at), { ...s, controls: s.controls.map((c) => c.deg), flex: s.wingFlex.map((f) => f.tip) });
     this.count++;
   }
-  step(s: SimState): void {
+  /** input は、その刻みで物理へ渡した操作 */
+  step(s: SimState, input?: Input): void {
     const { time } = s;
+    if (input) (this.operations ??= new OperationLog()).add(this.steps, input);
     if (this.last.phase === 'launch' && s.phase !== 'launch') this.events.push({ time, kind: 'takeoff' });
     if (s.lastCrossing && s.lastCrossing.time !== this.last.lastCrossing?.time) this.events.push({ time, kind: 'turn', data: s.lastCrossing });
     for (const b of s.broken.slice(this.last.broken.length)) this.events.push({ time: b.time, kind: 'break', data: b });
@@ -139,6 +146,7 @@ export class ReplayRecorder {
       controlIds: this.last.controls.map((c) => c.partId), flexIds: this.last.wingFlex.map((f) => `${f.partId}/${f.side}`),
       events: [...this.events, { time: endTime, kind: 'end' }],
       frames: (this.view.buffer as ArrayBuffer).slice(0, this.count * this.bytes),
+      ...(this.operations && { operation: this.operations.pack(this.invertPitch) }),
     };
   }
 }
@@ -232,7 +240,11 @@ export function parseReplay(v: unknown): Replay | null {
     if ([12, 14, 16, 18].every((at) => view.getInt16(i * size + at, true) === 0)) return null; // 姿勢がない
   }
   const design = validateDesign(v.design);
-  return design.ok ? { ...(v as unknown as Replay), design: design.design } : null;
+  if (!design.ok) return null;
+  const { operation, ...rest } = v as unknown as Replay;
+  const op = parseOperation(operation);
+  // 操縦の記録だけが壊れているときは、それを除いて再生できるようにする
+  return { ...rest, design: design.design, ...(op && { operation: op }) };
 }
 
 // ---- 保存する件数 ----
@@ -241,8 +253,8 @@ export const MAX_REPLAYS = 20;
 export const MAX_REPLAY_BYTES = 20 * 1024 * 1024;
 /** 保存したときの大きさの目安。フレーム以外は文字として数える */
 export const replayBytes = (r: Replay): number => {
-  const { frames, ...rest } = r;
-  return frames.byteLength + JSON.stringify(rest).length * 2;
+  const { frames, operation, ...rest } = r;
+  return frames.byteLength + (operation?.data.byteLength ?? 0) + JSON.stringify(rest).length * 2;
 };
 /** 上限を超えた分として消す id。date の新しい順に残し、読めない記録（date が空）から先に消す。最も新しいものは必ず残す */
 export function overflow(items: readonly { id: string; date: string; bytes: number }[]): string[] {

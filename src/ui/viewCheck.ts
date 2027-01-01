@@ -5,6 +5,7 @@ import { DEG, quatFromAxisAngle, quatMul, vec } from '../core/math';
 import { type CraftFrame, type ViewCamera, pilotCamera } from '../core/view';
 import type { Screen } from '../app/router';
 import type { AppContext } from './context';
+import { commandBar } from './commandBar';
 import { button, el } from './dom';
 
 export interface ViewCheckScreen extends Screen { view(): ViewCamera; pose(): CraftFrame }
@@ -62,7 +63,7 @@ export const viewCheckScreen = (ctx: AppContext, design: Design): ViewCheckScree
     toggle.textContent = panel.hidden ? '操作を出す' : '操作を隠す';
   });
   const element = el('main', { class: 'screen view-check' },
-    el('header', { class: 'editor-bar' }, button('設計に戻る', 'to-editor', () => ctx.goEditor(design)), toggle), panel);
+    panel, commandBar({ back: { testid: 'to-editor', run: () => ctx.goEditor(design) }, center: [toggle] }));
   return {
     name: 'viewCheck', element, view, pose,
     frame: () => {

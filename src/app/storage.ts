@@ -1,11 +1,14 @@
 // 端末内への保存（docs/design.md 5.2）。読めないデータは退避し、初期値で続ける。
 import type { Design } from '../core/design/types';
 import { validateDesign } from '../core/design/validate';
+import { TURN_DISTANCES, type TurnDistance, isTurnDistance } from '../core/course';
 import type { BestRecord } from '../core/records';
 
-export interface Settings { schema: 1; invertPitch: boolean; wind: boolean; quality: 'auto' | 'high' | 'low' }
-export const DEFAULT_SETTINGS: Settings = { schema: 1, invertPitch: false, wind: true, quality: 'auto' };
-const RECORDS = 'birdman.records';
+export interface Settings { schema: 1; invertPitch: boolean; wind: boolean; quality: 'auto' | 'high' | 'low'; turnDistance: TurnDistance }
+export const DEFAULT_SETTINGS: Settings = { schema: 1, invertPitch: false, wind: true, quality: 'auto', turnDistance: 500 };
+export type Bests = Record<TurnDistance, BestRecord | null>;
+/** 折り返しの距離ごとの自己記録。500 m は、距離を選べるようになる前からのキーをそのまま使う */
+const recordsKey = (d: TurnDistance): string => (d === 500 ? 'birdman.records' : `birdman.records.${d}`);
 const SETTINGS = 'birdman.settings';
 const DESIGNS = 'birdman.designs';
 export const MAX_DESIGNS = 50;
@@ -52,8 +55,8 @@ export class AppStorage {
     }
   }
 
-  loadBest(): BestRecord | null {
-    return this.read<{ best: BestRecord | null }>(RECORDS, { schema: 1, best: null }, (v) => {
+  loadBest(d: TurnDistance = 500): BestRecord | null {
+    return this.read<{ best: BestRecord | null }>(recordsKey(d), { schema: 1, best: null }, (v) => {
       if (v.best === null) return { best: null };
       const b = v.best as Partial<BestRecord> | undefined;
       const ok = typeof b === 'object' && typeof b.distance === 'number' && Number.isFinite(b.distance) && b.distance >= 0
@@ -61,11 +64,14 @@ export class AppStorage {
       return ok ? { best: b as BestRecord } : undefined;
     })?.best ?? null;
   }
+  loadBests(): Bests {
+    return Object.fromEntries(TURN_DISTANCES.map((d) => [d, this.loadBest(d)])) as Bests;
+  }
   /** ほかのタブの記録と比べて高い方を残し、その記録を返す */
-  saveBest(best: BestRecord): BestRecord {
-    const now = this.loadBest();
+  saveBest(best: BestRecord, d: TurnDistance = 500): BestRecord {
+    const now = this.loadBest(d);
     if (now && now.distance >= best.distance) return now;
-    this.write(RECORDS, { schema: 1, best });
+    this.write(recordsKey(d), { schema: 1, best });
     return best;
   }
 
@@ -118,7 +124,11 @@ export class AppStorage {
   loadSettings(): Settings {
     return this.unstoredSettings ?? this.read<Settings>(SETTINGS, DEFAULT_SETTINGS, (v) =>
       (typeof v.invertPitch === 'boolean' && typeof v.wind === 'boolean' && ['auto', 'high', 'low'].includes(v.quality as string)
-        ? { schema: 1, invertPitch: v.invertPitch, wind: v.wind, quality: v.quality as Settings['quality'] } : undefined))
+        ? {
+          schema: 1, invertPitch: v.invertPitch, wind: v.wind, quality: v.quality as Settings['quality'],
+          // 距離を選べるようになる前の設定にはない。ほかの設定を失わないよう、この項目だけを初期値にする
+          turnDistance: isTurnDistance(v.turnDistance) ? v.turnDistance : DEFAULT_SETTINGS.turnDistance,
+        } : undefined))
       ?? { ...DEFAULT_SETTINGS };
   }
   saveSettings(s: Settings): void { this.unstoredSettings = this.write(SETTINGS, s) ? null : s; }
