@@ -2,7 +2,8 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   base: './',
-  build: { target: 'es2022', chunkSizeWarningLimit: 900 },
+  // license は、公開物に含める依存の著作権表示
+  build: { target: 'es2022', chunkSizeWarningLimit: 900, license: { fileName: 'licenses.md' } },
   test: {
     include: ['tests/unit/**/*.test.ts', 'tests/acceptance/**/*.test.ts'],
     environment: 'node',
