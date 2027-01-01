@@ -109,6 +109,8 @@ test('発進の連打、中断、再挑戦を繰り返しても、画面が 1 �
 });
 
 test('2 つのタブで開いていても、片方で保存した機体と、高いほうの自己記録が消えない', async ({ page, context }) => {
+  // 2 つの画面を CPU で描くため、ほかのテストと並ぶと 1 分近くかかる。単独では改善前も今も約 24 秒
+  test.setTimeout(120_000);
   const other = await context.newPage();
   await open(page);
   await open(other);

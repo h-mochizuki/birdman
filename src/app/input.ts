@@ -8,7 +8,9 @@ const KEY_RAMP = 0.15;
 /** 指を置いた時刻から、この時間だけ遅らせて数える。指を離す時刻のばらつきが、漕ぐリズムに入らない */
 const TAP_DELAY = 150;
 
-interface Finger { x: number; y: number; time: number; moved: boolean }
+/** step は、触れた（押した）時刻を最初に含む刻み。まだ刻みが来ていなければ null */
+interface Press { time: number; step: number | null }
+interface Finger { x: number; y: number; press: Press; moved: boolean }
 const KEYS: Record<string, 'up' | 'down' | 'left' | 'right'> = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
 };
@@ -23,8 +25,11 @@ export class FlightInput {
   private changes: { time: number; apply(): void }[] = [];
   private held = new Set<string>();
   private keys = { pitch: 0, turn: 0 };
-  /** 押した時刻と、数える時刻（ミリ秒） */
-  private taps: { pressed: number; due: number }[] = [];
+  /** 押した時と、数える時刻（ミリ秒） */
+  private taps: { press: Press; due: number }[] = [];
+  private steps = 0;
+  /** 直前の刻みで数えたタップごとの、触れてから数えるまでの刻みの数。操縦の記録に使う */
+  tapDelays: readonly number[] = [];
   /** 飛行を始めた時刻。これ以前に押したタップは数えない */
   private since = -Infinity;
   /** 最後に操作を受けた時刻 */
@@ -39,7 +44,7 @@ export class FlightInput {
    */
   start(wall = this.latest): void {
     this.since = wall;
-    this.taps = this.taps.filter((t) => t.pressed > wall);
+    this.taps = this.taps.filter((t) => t.press.time > wall);
     this.applyUntil(wall);
   }
   private applyUntil(wall: number): void {
@@ -47,8 +52,8 @@ export class FlightInput {
     while (n < this.changes.length && this.changes[n]!.time <= wall) this.changes[n++]!.apply();
     if (n > 0) this.changes.splice(0, n);
   }
-  private tap(pressed: number, due: number): void {
-    if (pressed > this.since) this.taps.push({ pressed, due });
+  private tap(press: Press, delay: number): void {
+    if (press.time > this.since) this.taps.push({ press, due: press.time + delay });
   }
   private saw(time: number): void { this.latest = Math.max(this.latest, time); }
   /** 操作の変化を、発生した時刻（ミリ秒）の刻みで反映するように積む */
@@ -57,10 +62,10 @@ export class FlightInput {
   down(id: number, x: number, y: number, time: number): void {
     this.saw(time);
     if (this.steering !== null) {
-      this.tap(time, time + TAP_DELAY);
+      this.tap({ time, step: null }, TAP_DELAY);
       return;
     }
-    this.fingers.set(id, { x, y, time, moved: false });
+    this.fingers.set(id, { x, y, press: { time, step: null }, moved: false });
   }
   move(id: number, x: number, y: number, time = -Infinity): void {
     this.saw(time);
@@ -86,7 +91,7 @@ export class FlightInput {
     if (this.steering === id) {
       this.steering = null;
       this.at(time, () => { this.swipe = null; });
-    } else if (f && !f.moved && time - f.time <= TAP_TIME) this.tap(f.time, f.time + TAP_DELAY);
+    } else if (f && !f.moved && time - f.press.time <= TAP_TIME) this.tap(f.press, TAP_DELAY);
   }
   cancel(id: number, time = -Infinity): void {
     this.saw(time);
@@ -100,7 +105,7 @@ export class FlightInput {
   key(name: string, pressed: boolean, repeat: boolean, time: number): boolean {
     this.saw(time);
     if (name === ' ' || name === 'Spacebar') {
-      if (pressed && !repeat) this.tap(time, time);
+      if (pressed && !repeat) this.tap({ time, step: null }, 0);
       return true;
     }
     const k = KEYS[name];
@@ -116,6 +121,7 @@ export class FlightInput {
     this.held.clear();
     this.keys = { pitch: 0, turn: 0 };
     this.taps = [];
+    this.tapDelays = [];
   }
   /** 1 刻み分の操作。wall までに起きた操作の変化を反映し、数えるべきタップを取り出す */
   sample(wall: number, dt: number): Input {
@@ -125,9 +131,12 @@ export class FlightInput {
       pitch: approach(this.keys.pitch, axis('up', 'down'), dt / KEY_RAMP),
       turn: approach(this.keys.turn, axis('right', 'left'), dt / KEY_RAMP),
     };
-    const due = this.taps.filter((t) => t.due <= wall).length;
-    if (due > 0) this.taps = this.taps.filter((t) => t.due > wall);
+    const step = this.steps++;
+    for (const { press } of [...this.fingers.values(), ...this.taps]) if (press.time <= wall) press.step ??= step;
+    const due = this.taps.filter((t) => t.due <= wall);
+    if (due.length > 0) this.taps = this.taps.filter((t) => t.due > wall);
+    this.tapDelays = due.map((t) => step - (t.press.step ?? step));
     const c = this.swipe ?? this.keys;
-    return { pitch: c.pitch + 0, turn: c.turn + 0, taps: due }; // −0 を 0 にそろえる
+    return { pitch: c.pitch + 0, turn: c.turn + 0, taps: due.length }; // −0 を 0 にそろえる
   }
 }

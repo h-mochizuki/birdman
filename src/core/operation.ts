@@ -17,19 +17,34 @@ export const TAP_HISTORY = 3;
 /** 「漕ぐ」と示し続ける時間と、タップの丸を光らせる時間（秒） */
 const TAP_TEXT = 0.8;
 const TAP_LIGHT = 0.2;
+/** もう一方の向きに操作しているとき、この量に満たない向きは言葉にしない */
+const WORD_MIN = 0.1;
 
 interface Entry { step: number; pitch: number; turn: number; taps: number; total: number }
 
 export class OperationLog {
   private readonly entries: Entry[] = [];
 
-  /** 刻み step の操作を足す。値が変わったか、タップのあった刻みだけを残す */
-  add(step: number, input: Input): void {
+  /**
+   * 刻み step の操作を足す。値が変わったか、タップのあった刻みだけを残す。
+   * tapDelays は、この刻みで数えたタップごとの、触れてから数えるまでの刻みの数。タップは触れた刻みに残す。省くと 0
+   */
+  add(step: number, input: Input, tapDelays: readonly number[] = []): void {
     const pitch = Math.round(input.pitch * DRAG_FULL) + 0;
     const turn = Math.round(input.turn * DRAG_FULL) + 0;
     const last = this.entries.at(-1);
-    if (last && last.pitch === pitch && last.turn === turn && input.taps === 0) return;
-    this.push(step, pitch, turn, input.taps);
+    if (!last || last.pitch !== pitch || last.turn !== turn) this.push(step, pitch, turn, 0);
+    for (let n = 0; n < input.taps; n++) this.addTap(Math.max(0, step - (tapDelays[n] ?? 0)));
+  }
+  /** 刻み step にタップを 1 回足す。後の刻みの記録があれば、その前に入れる */
+  private addTap(step: number): void {
+    let i = this.entries.length;
+    while (i > 0 && this.entries[i - 1]!.step > step) this.entries[--i]!.total++;
+    const e = this.entries[i - 1];
+    if (e?.step === step) {
+      e.taps++;
+      e.total++;
+    } else this.entries.splice(i, 0, { step, pitch: e?.pitch ?? 0, turn: e?.turn ?? 0, taps: 1, total: (e?.total ?? 0) + 1 });
   }
   private push(step: number, pitch: number, turn: number, taps: number): void {
     this.entries.push({ step, pitch, turn, taps, total: (this.entries.at(-1)?.total ?? 0) + taps });
@@ -99,8 +114,11 @@ export interface OperationView {
 }
 /** 操作を、同じ操作になるスワイプの動きと言葉に直す。キーボードの操作も同じ形になる */
 export const operationView = (op: OperationAt, invertPitch: boolean, tap: TapKind): OperationView => {
+  // 指の小さなずれは言葉にしない。どちらも小さければ、大きい方だけを示す
+  const [pitch, turn] = [Math.abs(op.pitch), Math.abs(op.turn)];
+  const [showPitch, showTurn] = [pitch >= WORD_MIN || pitch >= turn, turn >= WORD_MIN || turn > pitch];
   const words = [
-    op.pitch > 0 ? '機首上げ' : op.pitch < 0 ? '機首下げ' : '', op.turn > 0 ? '右へ' : op.turn < 0 ? '左へ' : '',
+    !showPitch || op.pitch === 0 ? '' : op.pitch > 0 ? '機首上げ' : '機首下げ', !showTurn || op.turn === 0 ? '' : op.turn > 0 ? '右へ' : '左へ',
     op.tapAges.length > 0 && op.tapAges[0]! <= TAP_TEXT ? TAP_WORDS[tap] : '',
   ].filter((w) => w !== '');
   return {

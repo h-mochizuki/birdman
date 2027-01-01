@@ -21,8 +21,8 @@ export type Method = 'run' | 'push' | 'catapult';
 export const METHODS: Method[] = ['run', 'push', 'catapult'];
 export const id = (page: Page, name: string) => page.getByTestId(name);
 
-/** 試験用の口を付けて開く。風は止める */
-export async function open(page: Page, path = './?test=1'): Promise<void> {
+/** 試験用の口を付けて開く。風は止め、発進前のカウントを省く（カウントそのものは improve.spec.ts で見る） */
+export async function open(page: Page, path = './?test=1&countdown=0'): Promise<void> {
   await page.goto(path);
   await expect(id(page, 'to-launch')).toBeVisible();
   await page.evaluate(() => window.__birdman!.setOptions({ wind: { x: 0, y: 0, z: 0 } }));

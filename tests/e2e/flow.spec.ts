@@ -142,7 +142,7 @@ test('AC-1-17 ビルドしたファイルだけを、サブディレクトリの
   const outside: string[] = [];
   page.on('request', (r) => { if (!r.url().startsWith(origin) && !/^(data|blob):/.test(r.url())) outside.push(r.url()); });
   try {
-    await open(page, `${origin}/games/birdman/?test=1`);
+    await open(page, `${origin}/games/birdman/?test=1&countdown=0`);
     await takeOff(page, 'glider', 'push');
     expect(await land(page)).toBeGreaterThan(50);
     expect(missing).toEqual([]);

@@ -48,7 +48,7 @@ export class FlightSession {
     this.runner = new FixedRunner(this.sim, (done) => {
       const { state } = this.sim;
       const turn = (rpm: number): number => ((rpm * 2 * Math.PI) / 60) * STEP;
-      this.recorder?.step(state, done);
+      this.recorder?.step(state, done, this.input.tapDelays);
       this.operations?.add(steps++, done);
       this.before = this.now;
       this.now = {

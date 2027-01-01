@@ -300,6 +300,67 @@ describe('操縦の記録と表示', () => {
     expect(log.at(r.endTime).tapCount).toBe(taps);
     expect(replayBytes(r)).toBeGreaterThan(r.frames.byteLength + r.operation!.data.byteLength);
   });
+  test('B-16 指のタップは触れた刻みに残る。数えるまでに変わったスワイプも正しく残り、数える前に終わったタップは残らない', () => {
+    const inputs: Input[] = [];
+    const input = new FlightInput();
+    const f = new FlightSession(SAMPLE_GLIDER, 'push', {}, input);
+    const sample = input.sample.bind(input);
+    input.sample = (wall, dt) => { const i = sample(wall, dt); inputs.push(i); return i; };
+    const touched: number[] = [];
+    for (let k = 1; !f.sim.result; k++) {
+      const t = (k * 1000) / 60;
+      // 操縦の指を動かし続けながら、別の指で 0.1 秒ごとにタップする。0.15 秒の遅れの間に次のタップも入る
+      if (k === 10) input.down(1, 0, 0, t - 4);
+      if (k > 10 && k < 300) input.move(1, 20 + (k % 50), k % 30, t - 4);
+      if (k === 300) input.up(1, t - 4);
+      if (k > 20 && k < 290 && k % 6 === 0) { input.down(2, 300, 300, t - 2); touched.push(t - 2); }
+      // 指 1 本で、離すまでが長いタップ
+      if (k > 320 && k % 60 === 0) { input.down(3, 300, 300, t - 2); touched.push(t - 2); }
+      if (k > 320 && k % 60 === 15) input.up(3, t - 2);
+      f.advanceReal(1 / 60, t, 1);
+    }
+    const counted = inputs.reduce((n, i) => n + i.taps, 0);
+    const r = parseReplay(structuredClone(f.replay(info)!))!; // 番号が増える順でなければ、操縦の記録は除かれる
+    const log = OperationLog.unpack(r.operation!.data, r.operation!.count)!;
+    const shown: number[] = [];
+    inputs.forEach((i, k) => {
+      const at = log.at(k / 120);
+      expect(at.pitch * 90).toBeCloseTo(Math.round(i.pitch * 90), 6);
+      expect(at.turn * 90).toBeCloseTo(Math.round(i.turn * 90), 6);
+      while (shown.length < at.tapCount) shown.push((k * 1000) / 120);
+    });
+    expect(counted).toBeGreaterThan(40);
+    expect(shown).toHaveLength(counted);
+    shown.forEach((t, i) => expect(Math.abs(t - touched[i]!)).toBeLessThan(20));
+  });
+  test('B-16 数えられる前に飛行が終わったタップは残さない', () => {
+    const fly = (from: number) => {
+      const input = new FlightInput();
+      const f = new FlightSession(SAMPLE_BODY, 'push', {}, input);
+      let sent = false;
+      for (let k = 1; !f.sim.result; k++) {
+        const t = (k * 1000) / 60;
+        if (!sent && t >= from) { input.down(1, 0, 0, from); input.up(1, from + 1); sent = true; }
+        f.advanceReal(1 / 60, t, 1);
+      }
+      const { operation, endTime } = f.replay(info)!;
+      return { endTime, sent, taps: OperationLog.unpack(operation!.data, operation!.count)!.at(1e6).tapCount };
+    };
+    const end = fly(Infinity).endTime * 1000;
+    expect(fly(end - 100)).toMatchObject({ sent: true, taps: 0 });
+    expect(fly(end - 250)).toMatchObject({ sent: true, taps: 1 });
+  });
+  test('遅れのあるタップを、前の刻みの記録の間に入れる。同じ刻みなら回数を足す', () => {
+    const log = new OperationLog();
+    log.add(0, { pitch: 0, turn: 0, taps: 0 });
+    log.add(10, { pitch: 1, turn: 0, taps: 0 });
+    log.add(20, { pitch: 1, turn: 1, taps: 3 }, [15, 10, 0]);
+    log.add(21, { pitch: 1, turn: 1, taps: 1 }, [16]);
+    const read = OperationLog.unpack(log.pack(false).data, 4)!;
+    for (const l of [log, read]) {
+      expect([0, 5, 10, 20].map((k) => l.at(k / 120)).map((o) => [o.pitch, o.turn, o.tapCount])).toEqual([[0, 0, 0], [0, 0, 2], [1, 0, 3], [1, 1, 4]]);
+    }
+  });
   test('直前 3 秒のタップを、新しい順の経過時間で返す', () => {
     const log = new OperationLog();
     for (let k = 0; k <= 600; k++) log.add(k, { pitch: 0, turn: 0, taps: k % 120 === 0 ? 1 : 0 });
@@ -314,6 +375,14 @@ describe('操縦の記録と表示', () => {
     expect(operationView(op(0, 0, [0.5]), false, 'flap')).toMatchObject({ words: ['腕を振る'], tapping: false, finger: null });
     expect(operationView(op(0, 0, [0.1]), false, 'none').words).toEqual(['タップ']);
     expect(operationView(op(0, 0, [0.9]), false, 'pedal')).toMatchObject({ words: [], finger: null });
+  });
+  test.each([
+    [1 / 90, 1, ['右へ']], [8 / 90, -1, ['左へ']], [9 / 90, 1, ['機首上げ', '右へ']], [-1, 8 / 90, ['機首下げ']], [-1, -9 / 90, ['機首下げ', '左へ']],
+    [3 / 90, -5 / 90, ['左へ']], [-5 / 90, 3 / 90, ['機首下げ']], [2 / 90, 2 / 90, ['機首上げ']], [0, 1 / 90, ['右へ']],
+  ] as const)('操作の言葉は、10%% 未満の向きを出さない。どちらも 10%% 未満なら大きい方だけ（縦 %f、左右 %f）', (pitch, turn, words) => {
+    const v = operationView(op(pitch, turn), false, 'none');
+    expect(v.words).toEqual(words);
+    expect(v.finger).toEqual({ x: turn, y: pitch });
   });
   test('AC-8-15 キーボードと、同じ動きのスワイプは同じ表示になる。反転では指の動きだけが上下逆になる', () => {
     const view = (invert: boolean, act: (i: FlightInput) => void) => {

@@ -124,10 +124,10 @@ export class ReplayRecorder {
     writeFrame(new Cursor(this.view, at), { ...s, controls: s.controls.map((c) => c.deg), flex: s.wingFlex.map((f) => f.tip) });
     this.count++;
   }
-  /** input は、その刻みで物理へ渡した操作 */
-  step(s: SimState, input?: Input): void {
+  /** input は、その刻みで物理へ渡した操作。tapDelays は OperationLog.add と同じ */
+  step(s: SimState, input?: Input, tapDelays?: readonly number[]): void {
     const { time } = s;
-    if (input) (this.operations ??= new OperationLog()).add(this.steps, input);
+    if (input) (this.operations ??= new OperationLog()).add(this.steps, input, tapDelays);
     if (this.last.phase === 'launch' && s.phase !== 'launch') this.events.push({ time, kind: 'takeoff' });
     if (s.lastCrossing && s.lastCrossing.time !== this.last.lastCrossing?.time) this.events.push({ time, kind: 'turn', data: s.lastCrossing });
     for (const b of s.broken.slice(this.last.broken.length)) this.events.push({ time: b.time, kind: 'break', data: b });
