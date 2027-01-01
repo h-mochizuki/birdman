@@ -60,6 +60,8 @@ export interface SimState {
   pedalRpm: number; propRpm: number; thrust: number; legPower: number; legTorque: number;
   /** 発進時に外から押す力と、走行抵抗 */
   externalForce: number; rollingResistance: number;
+  /** 直前の刻みで、タップを漕ぎと数えられたか。ペダルがあり、姿勢の移行が終わり、体力が残っていた */
+  canPedal: boolean;
   loads: BodyLoad[]; partLoads: PartLoad[]; broken: BreakEvent[]; wingFlex: { partId: string; side: 'left' | 'right'; tip: number }[];
   /** lastCrossing は、折り返しの線を発進地点の側から越えた、最後の記録 */
   distance: number; turned: boolean; lastCrossing: TurnCrossing | null; maxAlphaDeg: number;
@@ -111,6 +113,7 @@ class FlightSimulation implements Simulation {
   private armRate = 0;
   private arms: ArmLoads = NO_ARM_LOADS;
   private pedal: PedalState = initialPedal();
+  private canPedal = false;
   private stamina: StaminaState = initialStamina();
   private external = 0;
   private rolling = 0;
@@ -165,7 +168,7 @@ class FlightSimulation implements Simulation {
       stamina: this.stamina.value, exhausted: this.stamina.exhausted,
       pedalRpm: pedal.pedal * RPM, propRpm: pedal.prop * RPM, thrust: pedal.thrust,
       legPower: pedal.legPower, legTorque: pedal.legTorque,
-      externalForce: this.external, rollingResistance: this.rolling,
+      externalForce: this.external, rollingResistance: this.rolling, canPedal: this.canPedal,
       loads: BODY_LOAD_PARTS.map((p) => bodyLoad(p, this.body[p], this.t)), partLoads: this.parts.map((p) => ({ ...p })),
       broken: this.broken.map((b) => ({ ...b })), wingFlex: this.model.flexes.map((h, i) => ({ partId: h.partId, side: h.side, tip: this.flex[i] ?? 0 })),
       distance: this.distance, turned: this.course.turned,
@@ -220,6 +223,8 @@ class FlightSimulation implements Simulation {
     this.struggling = shiftEffort > 0;
 
     const canPush = this.blend >= 1 && !this.stamina.exhausted;
+    // 体力とペダルは、この後の計算で失われることがある。数えた時の値を残す
+    this.canPedal = model.hasPedal && canPush;
     const airspeed = Math.max(0, -this.airVelocity().z);
     this.pedal = stepPedal(model, model.drive, this.pedal, taps, canPush, airspeed, dt);
 

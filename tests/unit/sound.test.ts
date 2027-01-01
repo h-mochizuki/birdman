@@ -147,7 +147,7 @@ describe('出来事の取り出し', () => {
   test('AC-10-07 生身のみでは、腕の振りの音が 1 回ごとに鳴る', () => {
     const body = SAMPLES.find((d) => d.parts.length === 0)!;
     const sim = createSimulation(body, 'push', { start: { position: { x: 0, y: 200, z: 0 }, velocity: { x: 0, y: 0, z: -8 }, q: { x: 0, y: 0, z: 0, w: 1 }, omega: { x: 0, y: 0, z: 0 } } });
-    const tracker = new CueTracker(false);
+    const tracker = new CueTracker();
     for (let i = 0; i < 480; i++) {
       const input = { ...idle, taps: i % 120 === 10 ? 1 : 0 };
       sim.step(input);
@@ -206,6 +206,80 @@ describe('出来事の取り出し', () => {
     }
     for (let i = 91; i <= 160; i++) session.advanceReal(1 / 60, i * (1000 / 60), 1);
     expect(names(session.takeCues())).toEqual({ pedal: 3 });
+  });
+  /** 1 秒に 3 回のタップで飛ばす。touch なら指で、スペースキーより約 0.15 秒遅れて数える */
+  const tapping = (method: 'push' | 'run', touch: boolean, offset: number, until: number) => {
+    const input = new FlightInput();
+    const session = new FlightSession(SAMPLE_PROP, method, {}, input);
+    const sample = input.sample.bind(input);
+    let [before, all] = [session.sim.state, 0];
+    /** 物理が数える条件を、刻みの前後の状態から別に求めたもの */
+    const expected: number[] = [];
+    let pending = 0;
+    input.sample = (wall, dt) => {
+      // 前の刻みの結果を見てから、次の刻みへ進む
+      const now = session.sim.state;
+      if (pending > 0 && now.postureBlend >= 1 && !before.exhausted) expected.push(now.time);
+      before = now;
+      const c = sample(wall, dt);
+      pending = c.taps;
+      all += c.taps;
+      return c;
+    };
+    const cues: Cue[] = [];
+    let next = offset;
+    for (let i = 1; !session.sim.result; i++) {
+      const t = (i * 1000) / 60;
+      for (; next <= t && next < until; next += 1000 / 3) {
+        if (touch) { input.down(1, 0, 0, next); input.up(1, next + 1); } else input.key(' ', true, false, next);
+      }
+      session.advanceReal(1 / 60, t, 1);
+      cues.push(...session.takeCues());
+    }
+    const replay = parseReplay(structuredClone(session.replay(info)))!;
+    const log = OperationLog.unpack(replay.operation!.data, replay.operation!.count)!;
+    return { expected, all, log, replay, pedals: cues.filter((c) => c.name === 'pedal').map((c) => c.time) };
+  };
+  test.each([['push', false], ['push', true], ['run', false], ['run', true]] as const)('AC-10-06 AC-10-12 %s（指 %s）: 漕ぎと数えたタップだけで鳴り、リプレイの回数も境目までそろう', (method, touch) => {
+    // タップの時刻を 1 刻みの数倍ずつずらし、体力が尽きる刻みと、足が乗る刻みをまたがせる
+    for (let offset = 5; offset < 335; offset += 30) {
+      const { expected, pedals, log, all, replay } = tapping(method, touch, offset, 60_000);
+      expect(pedals).toEqual(expected);
+      expect(pedals.length).toBeGreaterThan(0);
+      expect(pedals.length).toBeLessThan(all);
+      expect(log.taps()).toHaveLength(all);
+      expect(log.at(1e6).tapCount).toBe(all);
+      const again = replayCues(replay, log).filter((c) => c.name === 'pedal').map((c) => c.time);
+      expect(again).toHaveLength(pedals.length);
+      again.forEach((t, i) => {
+        expect(pedals[i]! - t).toBeGreaterThan(touch ? 0.14 : 0);
+        expect(pedals[i]! - t).toBeLessThan(touch ? 0.18 : 0.02);
+      });
+    }
+  });
+  test('AC-10-12 漕ぎと数えなかった印を保存する。回数の表示は変わらず、印のない古い記録ではすべてのタップで鳴る', () => {
+    const log = new OperationLog();
+    log.add(0, { ...idle, taps: 1 }, [], false);
+    log.add(40, { ...idle, taps: 2 });
+    // 触れた刻みが同じで、片方だけを数えた
+    log.add(80, { ...idle, taps: 1 }, [], false);
+    log.add(98, { ...idle, taps: 1 }, [18], true);
+    log.add(120, { ...idle, taps: 1 }, [18], false);
+    const { data, count } = log.pack(false);
+    const steps = (times: number[]): number[] => times.map((t) => Math.round(t * 120));
+    for (const l of [log, OperationLog.unpack(data, count)!]) {
+      expect(steps(l.taps())).toEqual([0, 40, 80, 102]);
+      expect(steps(l.pedals())).toEqual([40, 80]);
+      expect(l.at(2).tapCount).toBe(6);
+    }
+    // 前の版が書いた形: 7 バイト目は回数だけ
+    const old = new DataView(new ArrayBuffer(14));
+    old.setUint8(6, 1);
+    old.setUint32(7, 40, true);
+    old.setUint8(13, 2);
+    const read = OperationLog.unpack(old.buffer, 2)!;
+    expect(steps(read.pedals())).toEqual([0, 40]);
+    expect(read.at(2).tapCount).toBe(3);
   });
   test('AC-10-18 出来事の取り出しは、飛行の結果を変えない', () => {
     for (const design of SAMPLES) {

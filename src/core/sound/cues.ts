@@ -53,7 +53,6 @@ export class CueTracker {
   private broken = 0;
   private ended = false;
   private readonly breaks = new BreakGroup();
-  constructor(private readonly hasPedal: boolean) {}
 
   /** 発進前のカウントが終わった */
   start(): void { this.cues.push({ name: 'go', time: 0 }); }
@@ -61,7 +60,7 @@ export class CueTracker {
   step(s: SimState, input: Input, result: FlightResult | null): void {
     if (this.ended) return;
     const { time } = s;
-    if (this.hasPedal && input.taps > 0) this.cues.push({ name: 'pedal', time });
+    if (s.canPedal && input.taps > 0) this.cues.push({ name: 'pedal', time });
     if (this.armAngle >= SOUND.flapAngle && s.armAngle < SOUND.flapAngle) this.cues.push({ name: 'flap', time });
     this.armAngle = s.armAngle;
     const c = s.lastCrossing;
@@ -83,10 +82,13 @@ export class CueTracker {
   }
 }
 
-/** リプレイの記録から、全部の出来事を時刻の順に取り出す。log は操縦の記録で、なければ漕ぎの音を出さない */
+/**
+ * リプレイの記録から、全部の出来事を時刻の順に取り出す。log は操縦の記録で、なければ漕ぎの音を出さない。
+ * 漕ぎと数えなかった印のない古い記録では、すべてのタップで鳴らす
+ */
 export function replayCues(replay: Replay, log: OperationLog | null, player = new ReplayPlayer(replay)): Cue[] {
   const cues: Cue[] = [];
-  if (log && buildCraft(replay.design).hasPedal) for (const time of log.taps()) cues.push({ name: 'pedal', time });
+  if (log && buildCraft(replay.design).hasPedal) for (const time of log.pedals()) cues.push({ name: 'pedal', time });
   let [time, arm] = [0, player.at(0).armAngle];
   for (let i = 1; i < replay.frameCount; i++) {
     const now = Math.min(replay.endTime, i / REPLAY_RATE);

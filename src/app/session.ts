@@ -1,5 +1,4 @@
 // 1 回のフライトを、実時間と操作につなぐ。画面には依存しない。
-import { buildCraft } from '../core/design/build';
 import { lerp, lerpVec, slerp } from '../core/math';
 import type { TurnDistance } from '../core/course';
 import type { Design, LaunchMethod } from '../core/design/types';
@@ -47,13 +46,13 @@ export class FlightSession {
     this.pilot = this.sample ? createSamplePilot(design) : null;
     this.operations = this.sample ? new OperationLog() : null;
     this.recorder = this.sample ? null : new ReplayRecorder(design, method, makeTuning(options.tuning).rules, this.now.state, input.invertPitch);
-    this.cues = new CueTracker(buildCraft(design).hasPedal);
+    this.cues = new CueTracker();
     let steps = 0;
     this.runner = new FixedRunner(this.sim, (done) => {
       const { state } = this.sim;
       const turn = (rpm: number): number => ((rpm * 2 * Math.PI) / 60) * STEP;
       this.recorder?.step(state, done, this.input.tapDelays);
-      this.operations?.add(steps++, done);
+      this.operations?.add(steps++, done, [], state.canPedal);
       this.cues.step(state, done, this.sim.result);
       this.before = this.now;
       this.now = {

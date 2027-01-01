@@ -1,8 +1,8 @@
 # birdman 設計書
 
-版: 2.2 / 更新日: 2027-01-01 / 対象: [requirements.md](requirements.md) 版 0.15、[acceptance.md](acceptance.md)
+版: 2.4 / 更新日: 2027-01-01 / 対象: [requirements.md](requirements.md) 版 0.16、[acceptance.md](acceptance.md)
 
-設計の正本です。開発段階 0〜9 はすべて実装済みで、記述は [063](dev/handoffs/063-implementer-to-lead-mouse.md) の時点のコードに合わせています。段階 8（改善）の主な記述は 5.2、14.1、16.3、16.6、16.7、18.1 に、段階 9（マウス操作）の主な記述は 16.1 にあり、段階 9 はほかの章でも「段階 9」と示します。段階 10（音）は**未実装の設計**で、22 章にまとめ、ほかの章では「段階 10」と示します。性能の数値には、手計算と実測（シミュレーション）の別を書きます。文中の 018、025、027、033、046 は、値を測った報告（[018](dev/handoffs/018-implementer-to-lead-fix1.md)、[025](dev/handoffs/025-implementer-to-lead-stage4-5.md)、[027](dev/handoffs/027-implementer-to-lead-stage6-7.md)、033、046）を指します。
+設計の正本です。開発段階 0〜10 はすべて実装済みで、記述は [076](dev/handoffs/076-implementer-to-lead-pedal-sound.md) の時点のコードに合わせています。段階 8（改善）の主な記述は 5.2、14.1、16.3、16.6、16.7、18.1 に、段階 9（マウス操作）の主な記述は 16.1 に、段階 10（音）の主な記述は 22 章にあり、ほかの章でも「段階 9」「段階 10」と示します。性能の数値には、手計算と実測（シミュレーション）の別を書きます。文中の 018、025、027、033、046、070 は、値を測った報告（[018](dev/handoffs/018-implementer-to-lead-fix1.md)、[025](dev/handoffs/025-implementer-to-lead-stage4-5.md)、[027](dev/handoffs/027-implementer-to-lead-stage6-7.md)、033、046）を指します。
 
 ## 1. 方針と主な判断
 
@@ -85,7 +85,7 @@ src/
 tests/unit/  tests/acceptance/  tests/e2e/
 ```
 
-- 依存の向きは `ui → app → core`、`render → core`、`ui → render`、`audio → core`、`ui → audio`（段階 10。`ui` は型だけを使う）。`core` はほかを読み込まない。例外として、`app/main.ts` だけは全体を組み立てるため、`ui` と `render` を読み込む。
+- 依存の向きは `ui → app → core`、`render → core`、`ui → render`、`audio → core`、`ui → audio`（段階 10。`ui` は型だけを使う）。`core` はほかを読み込まない。例外として、`app/main.ts` は全体を組み立てるため、`ui`、`render`、`audio` を読み込む。`app/testHook.ts` は、`renderSound` を呼ばれた時だけ `audio/render.ts` を読み込む。
 - `tsconfig.core.json` の `lib` を `ES2022` だけにし、`core` で DOM を使うと型検査が失敗するようにする。`core` から `three` を読み込まないことは単体テストで確かめる。
 - `vite.config.ts` は `base: './'` とし、サブディレクトリからも開けるようにする。画面の切り替えに URL のパスを使わない。
 - npm scripts: `dev`、`typecheck`（全体と core）、`test`（vitest）、`build`、`preview`、`test:e2e`。
@@ -193,6 +193,7 @@ interface SimState {
   stamina: number; exhausted: boolean;
   pedalRpm: number; propRpm: number; thrust: number; legPower: number; legTorque: number;
   externalForce: number; rollingResistance: number;  // 発進時
+  canPedal: boolean;              // 直前の刻みで、タップを漕ぎと数えられたか（ペダルがあり、姿勢の移行が終わり、体力が残る）。音と操縦の記録が使う
   loads: BodyLoad[]; partLoads: PartLoad[]; broken: BreakEvent[]; wingFlex: { partId: string; side: 'left' | 'right'; tip: number }[];
   distance: number; turned: boolean; lastCrossing: TurnCrossing | null; maxAlphaDeg: number;
 }
@@ -249,7 +250,7 @@ interface FlightResult {
 | `birdman.designs` | localStorage | `{ schema: 1, items: Design[] }`。50 件まで |
 | `birdman.records` | localStorage | 500 m の自己記録。`{ schema: 1, best: { distance, designName, method, date } \| null }` |
 | `birdman.records.1000`、`birdman.records.5000` | localStorage | 1 km と 5 km の自己記録。形は同じ |
-| `birdman.settings` | localStorage | `{ schema: 1, invertPitch, wind, quality, turnDistance }`。`turnDistance` は 500、1000、5000。段階 10 で、音量の `bgm` と `sfx`（`none`、`small`、`medium`、`large`）を加える（22.7） |
+| `birdman.settings` | localStorage | `{ schema: 1, invertPitch, wind, quality, turnDistance, bgm, sfx }`。`turnDistance` は 500、1000、5000。`bgm` と `sfx` は音量で、`none`、`small`、`medium`、`large`（段階 10。22.7） |
 | `birdman.drafts` | localStorage | `{ schema: 1, items: { design, base, guided }[] }`。新しい順に 5 件まで |
 | `birdman` の `replays` | IndexedDB | 18 章 |
 
@@ -1015,7 +1016,7 @@ courseSettings(d: TurnDistance): { turnDistance: number; maxFlightTime: number }
 
 - 「再挑戦」は、同じ機体と発進方法を選んだ状態で、発進の画面へ戻る。
 - 風は、発進画面を開くたびに、向きと 0〜2 m/s の強さをランダムに決めて表示する。設定で「なし」にできる。
-- 設定は、折り返しの距離、上下の操作の反転、風、描画の品質。反転の表示は「上下の操作を反転」、説明は「下へのスワイプやマウスの移動で機首を上げる。矢印キーは変わらない」とする（段階 9）。保存する項目は変えない。設定ボタンはホームの帯に置く（16.3）。段階 10 で、BGM と効果音の音量を加える（22.7）。
+- 設定は、折り返しの距離、BGM と効果音の音量（段階 10。22.7）、上下の操作の反転、風、描画の品質。反転の表示は「上下の操作を反転」、説明は「下へのスワイプやマウスの移動で機首を上げる。矢印キーは変わらない」とする（段階 9）。設定ボタンはホームの帯に置く（16.3）。設定の行（`.setting`）は `flex: none` とし、項目が画面に入りきらなければ、行を縮めずに一覧をスクロールさせる（縮めると、667×375 で先頭の行の上端が欠ける）。
 - ホームでは、保存した機体を選んだときだけ「削除」を出す。サンプル機では「写して改造」、保存した機体では「設計を直す」から設計へ進む。機体を削除しても、自己記録とリプレイは残す。
 - 編集の下書き（5.2）があれば、ホームに最も新しい 1 件の機体名と、「続ける」「捨てる」を出す。「捨てる」は確認してから消す。
 
@@ -1379,13 +1380,14 @@ interface Replay {
 operation?: { invertPitch: boolean; count: number; data: ArrayBuffer }   // 改善前の記録にはない
 ```
 
-- 1 件は 7 バイト: 刻みの番号（Uint32）、縦と左右の操作（Int8×2、1/90 単位）、その刻みのタップ数（Uint8）。`DataView` で詰め、リトルエンディアンとする。
+- 1 件は 7 バイト: 刻みの番号（Uint32）、縦と左右の操作（Int8×2、1/90 単位）、その刻みのタップ（Uint8）。`DataView` で詰め、リトルエンディアンとする。
+- タップの 1 バイトは、下位 7 ビットが回数、最上位のビットが「どれも漕ぎと数えなかった」の印。印は `SimState.canPedal` が偽の刻みで数えたタップに付き、漕ぎの音だけが使う（22.5）。丸と回数の表示は、印によらずすべてのタップを示す。印のない古い記録は、すべて漕ぎと数えたものとして読む。
 - 刻み `k` の操作は、時刻 `k/120` 秒のものとする。最初の刻みと、丸めた値が変わった刻みと、タップで触れた刻みだけを記録する。
 - 縦と左右の操作は、実際に物理へ渡した `Input` を使うため、時刻のずれは 1 刻み以内になる。
 - タップは、指が触れた刻み（スペースキーは押した刻み）に残す。指のタップでは、物理が数える刻みより約 0.15 秒、指 1 本で離すのが遅いと最大 0.3 秒ほど前になる（16.1）。数えた刻みに残す案は、飛行時の操作とのずれが 0.1 秒を超え、AC-8-14 を満たさないため採らない。
 - タップは、物理が数えた時に初めて記録へ入れ、`tapDelays` の分だけ前の刻みに置く。その刻みの記録があればタップ数を足し、なければ、その時点の縦と左右の値で 1 件を間に入れる。このため回数は物理と一致し、数えられなかったタップ（数える前に飛行が終わったものなど）は残らない。
 - この決まりの前に保存したリプレイのタップは、数えた時刻のまま示す。保存の形は同じで、読み分けはしない。
-- `OperationLog`（`operation.ts`）が、追加、時刻からの検索（二分探索）、詰め込み、読み込みを受け持つ。`ReplayRecorder.step(state, input?, tapDelays?)` と、サンプル飛行の画面が同じものを使う。`input` を一度も渡さなければ `operation` を付けない。`FixedRunner` の `onStep` には、その刻みの `Input` を渡す。`tapDelays` を省くと、タップはその刻みに残る。サンプル飛行は、自動操縦がタップした刻みで数えるため、省く。
+- `OperationLog`（`operation.ts`）が、追加（`add(step, input, tapDelays?, pedaled?)`）、時刻からの検索（二分探索）、詰め込み、読み込みを受け持つ。`ReplayRecorder.step(state, input?, tapDelays?)` と、サンプル飛行の画面が同じものを使う。`input` を一度も渡さなければ `operation` を付けない。`FixedRunner` の `onStep` には、その刻みの `Input` を渡す。`tapDelays` を省くと、タップはその刻みに残る。サンプル飛行は、自動操縦がタップした刻みで数えるため、省く。
 - `parseReplay` は、`operation` があれば、長さ（`7·count`）、番号が 0 以上で増えること、値の範囲（±90）を調べる。合わなければ `operation` だけを除き、フライトは再生できるようにする。
 
 **容量**（手計算）。上限は 20 件、合計 20 MB のままとする。
@@ -1482,7 +1484,7 @@ interface TestApi {
 | 設定 | `invert-pitch`、`wind-enabled`、`quality`、`to-home` |
 | 段階 8 で加えたもの | ホーム `to-sample`。設定 `turn-distance`（`select`、値は `500`、`1000`、`5000`）。飛行 `countdown`。再生 `to-home`。サンプル飛行 `sample-label`、`abort`（やめる）。サンプル飛行の終わり `sample-distance`、`sample-again`、`to-launch`、`to-home`。操縦の表示 `operation`、`operation-finger`、`operation-text`、`operation-taps`。下端の帯 `command-bar`、補助の段 `command-sub` |
 | 段階 9 で加えたもの | 飛行 `mouse-guide`（全体。`data-phase` に 16.1 の状態を入れる）、`mouse-ring`（円）、`mouse-needle`（方向）、`mouse-prompt`（促し） |
-| 段階 10 で加えるもの | 設定 `bgm-level`、`sfx-level`（`select`。値は `none`、`small`、`medium`、`large`）。`window.__birdman` の `sound()` と `renderSound()` は 22.8 |
+| 段階 10 で加えたもの | 設定 `bgm-level`、`sfx-level`（`select`。値は `none`、`small`、`medium`、`large`）。`window.__birdman` の `sound()` と `renderSound()` は 22.8 |
 
 段階 7 までの `data-testid` の名前と意味は、段階 8 でも変えていない（設計の「ホーム」は `to-home`、再生の「戻る」は `to-back`、視界の確認の「戻る」は `to-editor`）。配置のテストは、飛行中を除く全画面で、`command-bar` の位置と高さ、「ホーム」と「戻る」の位置が同じことを、3 つの画面の大きさで比べる。
 
@@ -1665,19 +1667,20 @@ turn  = clamp(0.25·(φt − φ) − 2·φ̇, −1, 1)      φ は傾き（度�
 | 舵の向きの言葉と標準の係数は、無風の滑空で決める。失速中と、プロペラの後流が強く当たる場合を考えない（9.2） | その状態では、言葉と動きが食い違うことがある | 近似として認める。飛ばして確かめる |
 | 計器の隠れは、折れたパーツの長さと、動く腕を考えない。腕の陰は「読める」に含める（15 章） | 壊れた後や操縦の間、判定と見え方が食い違うことがある | 視界の確認画面と飛行中に目で確かめる |
 | 同じ機体を 2 つのタブで編集すると、後から保存した内容だけが残る（5.2） | 先に保存した変更が消える | 近似として認める。直す場合は、保存の前に、ほかで変わったことを知らせる |
-| 曲と音色の良し悪し、音の大きさの釣り合いは、聞いて確かめていない（22 章。段階 10） | 耳障り、単調、または聞き取りにくいおそれ | 数値で確かめたうえで、ユーザーに聞いてもらう。`core/sound/config.ts` と `score.ts` だけで調整する |
+| 曲と音色の良し悪し、音の大きさの釣り合いは、聞いて確かめていない（22 章。段階 10） | 耳障り、単調、または聞き取りにくいおそれ | 波形の数値は目安を満たした（22.8）。ユーザーに聞いてもらう。大きさは `core/sound/config.ts`、曲は `score.ts`、BGM の音色は `audio/music.ts` の `TIMBRES` で調整する |
 | 指で漕ぐ音は、触れてから約 0.15 秒遅れる（16.1 のタップの判定のため。22.5） | リズムを取りにくいおそれ | 遅れは一定。実機で確かめる。気になる場合は、触れた時に鳴らす案を検討するが、スワイプの始めにも鳴る |
 | スマホの小さなスピーカーでは低い音が聞こえにくい。消音の設定では、端末によって鳴らない（22.1） | 低音、プロペラ、水面の音が小さく聞こえる | 実機で確かめる。主な効果音は 300 Hz 以上の成分を持たせる |
+| 音は Chromium だけで動かした。Firefox、Safari、実機と、実際のタブの切り替えやページを離れて戻る操作では確かめていない（22.1。070） | 音が鳴らない、または電話などで止まった後に戻らないおそれ。ゲームは音なしで続く | 実機と各ブラウザで確かめる。止まった場合も、次の操作で `resume()` を試す |
 | 同じ機体を 2 つのタブの両方で変えると、下書きは後から書いた 1 件だけが残る。どちらかで保存するか「戻る」で終えると、その 1 件も消える（5.2） | もう一方のタブを保存せずに閉じると、その変更を続きから直せない | 近似として認める。直す場合は、下書きを編集画面ごとに分けて残す |
 | 実機のスマホで確かめていない | 30 fps（AC-1-16）と、操作のしやすさは未検証 | 実機の確認をまとめ役に依頼する。遅い場合は、画素の倍率（17 章）から下げる |
 
 ## 22. 音（段階 10）
 
-Web Audio だけで作る。音声ファイル、依存パッケージ、外部への通信は加えない。数値はすべて `core/sound/config.ts` の `SOUND` に集める。`TUNING` には入れない。この章の数値は設計値で、測っていない。
+Web Audio だけで作る。音声ファイル、依存パッケージ、外部への通信は使わない。数値は `core/sound/config.ts` の `SOUND` に集め、`TUNING` には入れない。例外は、BGM の音符（`core/sound/score.ts`）と、BGM の音色（`audio/music.ts` の `TIMBRES` と `CHORD_CUT`）。この章の数値は設計値で、測った値は 22.8 の「実測」に書く。実際の音は聞いていない（21 章）。
 
 ### 22.1 開始、停止、鳴らせない環境
 
-`audio/engine.ts` の `SoundEngine` が受け持つ。`AppContext` には `readonly sound: Sound` を加える。
+`audio/engine.ts` の `SoundEngine` が受け持つ。画面は、`AppContext` の `readonly sound: Sound` から使う。
 
 ```ts
 type Level = 'none' | 'small' | 'medium' | 'large';
@@ -1685,19 +1688,20 @@ type OneShot = 'count' | 'go' | 'pedal' | 'flap' | 'turn' | 'break' | 'splash' |
 interface Air { height: number; airspeed: number; propRpm: number }   // m、m/s、rpm
 interface Sound {
   unlock(): void;                                  // 操作のイベントから呼ぶ
+  prepare(): void;                                 // 曲を先に作る。BGM が「なし」なら、選ばれるまで作らない
   setLevels(bgm: Level, sfx: Level): void;
   scene(kind: 'menu' | 'flight', keepTail?: boolean): void;   // 画面が変わるたびに呼ぶ
   play(name: OneShot, o?: { delay?: number; strength?: number; time?: number }): void;  // delay は秒。time は飛行時間（記録用）
   ambience(air: Air | null): void;                 // 飛行とリプレイの描画ごと。null で消す
   cut(): void;                                     // 鳴っている飛行の音を止める
-  setHidden(hidden: boolean): void;
+  setHidden(hidden: boolean, atOnce?: boolean): void;   // atOnce は、ページを離れるとき。すぐに止める
 }
 ```
 
 - **開始**: `window` の `pointerdown`、`pointerup`、`click`、`keydown`（すべて捕捉の段階）で `unlock()` を呼ぶ。`navigator.userActivation` があって `isActive` が偽なら何もしない（早すぎる開始による警告を防ぐ）。初めてなら `AudioContext` を作る。`running` でなければ `resume()` を呼ぶ。スマホで電話などにより止まった後も戻せるように、この受け付けは外さない。
-- `resume()` を待つ間の `play` は、時刻とともにためる。動き始めた時、0.3 秒以内のものだけを鳴らし、残りは捨てる。動いていない間の `ambience` と `scene` は、最後の値だけを覚える。
-- **鳴らせない環境**: `AudioContext` がない、作れない、`resume()` が拒まれた、途中で例外が出た、のどれでも、ゲームには例外を伝えない。公開する関数は内側で `try` し、`resume()` の拒否も受け止める。作れないときと例外のときは状態を `off` とし、以後は何もしない。コンソールにも出さない。
-- **隠れたとき**: `visibilitychange` で `setHidden(document.hidden)` を呼ぶ。隠れたら、全体の音量を 0.03 秒で 0 にして飛行の音を止め、50 ミリ秒後に、まだ隠れていれば `suspend()` する。タイマーが遅れても、音量は 0 になっている。`pagehide` ではすぐに `suspend()` する。戻ったら `resume()` して、全体の音量を 0.05 秒で戻す。BGM は止まった所から続き、環境音は次の描画の値で鳴る。隠れている間の `play` は捨てる。
+- 最初の操作の前の `play` は捨てる。`resume()` を待つ間の `play` は、鳴らす予定の時刻とともにためる。動き始めた時、予定から 0.3 秒以内のものだけを鳴らし、残りは捨てる。動いていない間の `ambience` と `scene` は、最後の値だけを覚える。
+- **鳴らせない環境**: `AudioContext` がない、作れない、`resume()` が拒まれた、途中で例外が出た、のどれでも、ゲームには例外を伝えない。公開する関数は内側で `try` し、`resume()` の拒否も受け止める。作れないときと例外のときは状態を `off` とし、`AudioContext` を閉じて、以後は何もしない。`resume()` が拒まれたときは `off` にせず、次の操作でもう一度試す。コンソールにも出さない。
+- **隠れたとき**: `visibilitychange` で `setHidden(document.hidden)` を呼ぶ。隠れたら、全体の音量を約 0.03 秒（時定数 0.006 秒）で 0 にして飛行の音を止め、50 ミリ秒後に、まだ隠れていれば `suspend()` する。タイマーが遅れても、音量は 0 になっている。`pagehide` では `setHidden(true, true)` を呼び、すぐに `suspend()` する。`pageshow` でも `setHidden(document.hidden)` を呼ぶ。戻ったら `resume()` して、全体の音量を約 0.05 秒（時定数 0.015 秒）で戻す。BGM は止まった所から続き、環境音は次の描画の値で鳴る。隠れている間の `play` は捨てる。
 - 画面が見えたまま、ウィンドウが選択から外れただけなら、飛行も続くため音も続ける。
 - スマホの消音の設定では、端末によって鳴らない。ブラウザの決まりのため、避ける処理は入れない。
 
@@ -1715,10 +1719,11 @@ BGM（伴奏、旋律）→ BGM の音量 ──────────┐
 
 - 段階の間は約 5 dB。BGM と効果音で共通とする。変更は `setTargetAtTime`（時定数 0.03 秒）で、鳴っている音にも効かせる。
 - 「なし」の間は、BGM の再生、環境音、効果音の部品を作らない。BGM を「なし」から戻したときは、曲の頭から始める。
-- 音割れの防止は `f(x) = x`（|x| ≤ 0.8）、`±(0.8 + 0.18·tanh((|x| − 0.8)/0.18))`（それ以上）。出力は必ず 0.98 以下になる。`WaveShaper` の入力は ±1 までのため、手前で 1/3 倍し、曲線を `curve[i] = f(3u)`（`u` は −1〜1 を等分した 6145 点）とする。`oversample` は `none`。|x| が 3 を超えると一定の値になるが、22.8 の `worst` の最大値の合計は約 2.5。
+- 音割れの防止は `f(x) = x`（|x| ≤ 0.8）、`±(0.8 + 0.18·tanh((|x| − 0.8)/0.18))`（それ以上）。出力は必ず 0.98 以下になる。`WaveShaper` の入力は ±1 までのため、手前で 1/3 倍し、曲線を `curve[i] = f(3u)`（`u` は −1〜1 を等分した 6145 点）とする。`oversample` は `none`。|x| が 3 を超えると一定の値になるが、22.8 の `worst` の最大値の合計は約 2.8（手計算）。
 - 効果音は「群」ごとの音量の部品を通す。`scene` は飛行と結果の音、`ui` はボタンの音。`cut()` は `scene` の群を `setTargetAtTime(0, 今, 0.01)` で消し、0.08 秒後に音源を止め、次の音のために新しい群を作る。予約だけした音も鳴らない。
 - 値を直接書き換えて音を切らない。プチッという音になるため。
-- 同時に鳴らす効果音は 12 個まで（`onended` が済んでいない数で数える）。超えた分は捨てる。
+- 同時に鳴らす効果音は 12 個まで（`onended` が済んでいない数で数え、予約だけの音も含む）。超えた分は捨てる。
+- 効果音は、指定の時刻より 0.01 秒後に予約する。予約の時刻が、音の処理に追い越されないようにするため。
 
 ### 22.3 音ごとの作り方
 
@@ -1737,8 +1742,9 @@ BGM（伴奏、旋律）→ BGM の音量 ──────────┐
 | `button` | 正弦波 900 → 700 Hz | 0.002 | 0.012 | 0.05 | 0.12 |
 
 - 周波数は `exponentialRampToValueAtTime` で動かす。`splash` の強さは `0.55 + 0.45·min(1, 着水の最大の負荷の割合)`。値がなければ 0.7。
-- 雑音は、−1〜1 の一様な乱数 4 秒分の波形を、種を固定した式で 1 回だけ作り、全部の音で共用する。効果音では始まりの位置を種類ごとに固定する。同じ音は毎回同じ波形になり、テストで比べられる。
-- 混ぜた音や濾した音の最大値は計算で決めにくい。`SOUND` に音ごとの `trim`（初期値 1）を置き、22.8 の方法で測って、最大値が表の ±10% に入るように合わせる。
+- 表に Q の値がない効果音と環境音のフィルターは、Q を 0.7 とする。
+- 雑音は、−1〜1 の一様な乱数 4 秒分の波形を、種を固定した式で 1 回だけ作り、全部の音で共用する。波形は、再生の標本化周波数によらず 44100 Hz で作る。端末の周波数で作ると、濾した後の大きさが端末によって変わるため。効果音では始まりの位置を種類ごとに固定する。同じ音は毎回同じ波形になり、テストで比べられる。
+- 混ぜた音や濾した音の最大値は計算で決めにくい。`SOUND` に、音ごとの最大値の目標 `peak`（表の値）と、そのままの波形の最大値の逆数 `trim` を置き、`peak × trim` を掛ける。大きさは `peak` だけで調整できる。波形を変えたら、22.8 の方法で測って `trim` を直し、最大値を表の ±10% に収める。
 
 環境音は、音源を鳴らし続けて値だけを変える。`core/sound/cues.ts` の純粋な関数で求める。`clamp01(x)` は 0〜1 に収める。
 
@@ -1758,7 +1764,7 @@ ambienceValues(air: Air): { wind: number; windHz: number; water: number; prop: n
 | 水面 h = 30、10、5、1 m | 0.02、0.29、0.54、0.88 |
 
 - `V` は `airVelocity` の大きさ、`h` は `position.y`。有限でない値は 0 とみなす。
-- 描画ごとに渡し、前に渡した値との差が最大値の 1% を超えたものだけ、`setTargetAtTime`（時定数 0.06 秒）で変える。
+- 描画ごとに渡し、前に渡した値との差が最大値の 1% を超えたものだけ、`setTargetAtTime`（時定数 0.06 秒）で変える。0 になるときは、差が小さくても必ず変える。
 - 初めて値を受けた時に部品を作る。`ambience(null)` か場面の変更で、時定数 0.06 秒で 0 にし、0.4 秒後に音源を止めて捨てる。
 
 ### 22.4 BGM
@@ -1795,13 +1801,13 @@ ambienceValues(air: Air): { wind: number; windHz: number; water: number; prop: n
 
 作り方と再生:
 
-1. `OfflineAudioContext(2, 984900, 22050)` で、左に `base`、右に `lead` を書き出す。1 周は 940800 標本（1 拍 14700）、残り 2 秒は余韻。この速さを作れないブラウザでは 44100 Hz とし、標本数を 2 倍にする。
+1. `base` と `lead` を、別々の `OfflineAudioContext(1, 984900, 22050)` で並行して書き出す。音源は音ごとに作らず、声部ごとに、鳴り終わったものを次の音に使い回す。音ごとに作ると、最初の操作から BGM まで 1 秒を超えることがあった（070）。1 周は 940800 標本（1 拍 14700）、残り 2 秒は余韻。この速さを作れないブラウザでは 44100 Hz とし、標本数を 2 倍にする。
 2. 1 周を超えた余韻を、先頭に足し込む。これで、つなぎ目でも余韻が続き、値が飛ばない。
-3. 組ごとに、最大値を `base` 0.14、`lead` 0.20 にそろえる。
+3. 組ごとに、最大値を `base` 0.14、`lead` 0.20 にそろえ、左が `base`、右が `lead` の 1 つの波形にまとめる。
 4. 1 つの `AudioBufferSourceNode`（`loop`）で再生し、`ChannelSplitter` で 2 つに分け、それぞれの音量を通して BGM の音量へ渡す。2 つの組がずれることはない。再生の始めは、場面の音量を 0 から時定数 0.1 秒で上げる。
 
 - 場面ごとの音量は、`menu` で両方 1、`flight` で `base` 0.8、`lead` 0。時定数 0.25 秒で変え、曲は止めない。画面を移っても、再生の部品を作り直さない。
-- 書き出しは操作を待たずにできる。最初の画面を描いて 0.3 秒後に始め、最初の操作までに用意する。BGM が「なし」なら、選ばれるまで作らない。計算はブラウザの別スレッドで行われ、画面の側で行うのは、部品の作成、余韻の足し込み、最大値の調整だけ。間に合わなければ、でき次第鳴らす。
+- 書き出しは操作を待たずにできる。起動の処理の 0.3 秒後に `prepare()` で始め、最初の操作までに用意する。それより早い操作では、その時に始める。BGM が「なし」なら、選ばれるまで作らない。計算はブラウザの別スレッドで行われ、画面の側で行うのは、部品の作成、余韻の足し込み、最大値の調整だけ。間に合わなければ、でき次第鳴らす。
 - 大きさは約 7.5 MB（22050 Hz、2 系統）。失敗したら BGM だけをあきらめ、効果音は鳴らす。
 
 ### 22.5 出来事の取り出し
@@ -1809,23 +1815,27 @@ ambienceValues(air: Air): { wind: number; windHz: number; water: number; prop: n
 ```ts
 type CueName = 'go' | 'pedal' | 'flap' | 'turn' | 'break' | 'splash';
 interface Cue { name: CueName; time: number; strength?: number }   // time は飛行時間（秒）
-class CueTracker { constructor(hasPedal: boolean); step(s: SimState, input: Input): void; take(): Cue[] }   // 飛行
-replayCues(replay: Replay, log: OperationLog | null): Cue[]        // リプレイ。時刻の順
+class CueTracker {                                                 // 飛行
+  start(): void;                                                   // カウントが終わった時。go を出す
+  step(s: SimState, input: Input, result: FlightResult | null): void;   // result は着水の判定に使う
+  take(): Cue[];
+}
+replayCues(replay: Replay, log: OperationLog | null, player?: ReplayPlayer): Cue[]   // リプレイ。時刻の順。player は画面のものを使い回す
 cuesBetween(cues: readonly Cue[], from: number, to: number, last: boolean): Cue[]   // from ≤ time < to。last なら終わりまで
 schedule(cues: readonly Cue[], rate: number): { cue: Cue; delay: number }[]
 ```
 
 | 出来事 | 飛行（1 刻みごと） | リプレイ |
 |---|---|---|
-| `go` | カウントの残りが 0 になった時 | なし |
-| `pedal` | 渡した `Input` の `taps` が 1 以上で、機体にペダルがある | 操縦の記録のタップ（表示と同じ時刻）。記録がなければ出さない |
+| `go` | カウントの残りが 0 になった時（`start()`）。カウントなしの発進では出さない | なし |
+| `pedal` | 渡した `Input` の `taps` が 1 以上で、`canPedal` が真。体力が尽きた後と、自走の発進で足がペダルに乗る前は出さない | 操縦の記録のタップのうち、漕ぎと数えたもの（表示と同じ時刻）。機体にペダルがないか、記録がなければ出さない |
 | `flap` | `armAngle` が −3 度以上から −3 度未満になった | コマの `armAngle` を同じ条件で調べる。操縦の記録がなくても分かる |
 | `turn` | `lastCrossing` が新しくなり、`passed` が真 | `turn` の記録のうち `passed` が真のもの。範囲外は文字の知らせだけとし、音は出さない |
 | `break` | `broken` が増えた。直前に出した `break` から飛行時間で 0.12 秒以内なら、まとめて 1 回 | `break` の記録を、同じ決まりでまとめる |
 | `splash` | 終わり方が `landed` で、`position.y` が 4 m 未満 | `result` を同じ条件で調べ、`endTime` に置く。時間の上限による空中での終了では鳴らさない |
 
-- `sim.ts`、`TUNING`、リプレイの形は変えない。`FlightSession` が `onStep` で `CueTracker.step` を呼び、`takeCues()` で渡す。`CueTracker` は状態を読むだけで、物理に何も返さない。
-- 操縦の記録からタップの時刻を出すために、`OperationLog` に `taps(): number[]`（秒。同じ刻みの 2 回以上は 1 つ）を加える。
+- 音のために、`SimState` に `canPedal` を、操縦の記録に漕ぎと数えなかった印（18.1）を加えた。物理の計算、`TUNING`、コマの形は変えていない。`canPedal` は、物理がその刻みのタップを数えた時の条件そのもので、刻みの後の体力やコマから推測しない。`FlightSession` が `onStep` で `CueTracker.step` を呼び、`takeCues()` で渡す。`CueTracker` は状態を読むだけで、物理に何も返さない。
+- リプレイの漕ぎの音の時刻は、操縦の記録から、`OperationLog` の `pedals(): number[]`（秒。同じ刻みの 2 回以上は 1 つ）で得る。`taps()` は、数えなかったものも含むすべてのタップの時刻を返す。
 - `schedule` は、1 回の描画で進めた分の出来事を鳴らす時刻を決める。`delay = (time − 最初の出来事の time)/rate`（`rate` は再生の速さ × `timeScale`）。最後の出来事から `0.25·rate` 秒より前のものは捨て、同じ種類で実時間 0.08 秒以内に重なるものは 1 つにする。描画が遅いときも漕ぐリズムが残り、`advance()` で長く進めても音がまとまって鳴らない。通常の描画では、遅れはほぼ 0。
 - 指のタップの音は、物理が数えた時（触れてから約 0.15 秒後）に鳴る。リプレイでは、操縦の表示に合わせて触れた時刻に鳴る。間隔はどちらも同じになる。
 
@@ -1851,16 +1861,16 @@ schedule(cues: readonly Cue[], rate: number): { cue: Cue; delay: number }[]
 1. 再生中の描画ごとに、進める前の時刻から後の時刻までの `cuesBetween` を `schedule` して鳴らし、`ambience` を呼ぶ。終わりに届いた描画では `last` を真にする。
 2. 終わりに届いたら `ambience(null)`。着水の音は鳴り終わらせる。
 3. 「停止」では `cut()` と `ambience(null)`。「再生」では、その時刻から続ける。BGM は止めない。
-4. 時刻を移したときは `cut()` し、間の出来事は鳴らさない。次の描画の環境音は、新しい位置の値になる。停止中なら鳴らさない。
+4. 時刻を移したときは `cut()` し、間の出来事は鳴らさない。次の描画の環境音は、新しい位置の値になる。停止中なら鳴らさない。再生中に終わりへ移したときは、終わりの時刻にある着水の音だけが鳴る。
 5. 2 倍と 4 倍でも、音の高さと長さは変えず、出来事の間隔だけを縮める。プロペラの刻みも、記録の回転数のままとする。
 
 リタイアでは、人体の損傷の音は出さない（067 と AC-10-09 にないため）。環境音だけが消える。
 
 ### 22.7 設定
 
-- `Settings` に `bgm: Level` と `sfx: Level` を加える。初期値は `small` と `medium`。`schema` は 1 のまま。ない、または 4 つの値以外のときは、その項目だけを初期値にし、ほかの設定を残して、知らせも出さない（`turnDistance` と同じ）。
+- 音量は、`Settings` の `bgm: Level` と `sfx: Level` に持つ。初期値は `small` と `medium`。`schema` は 1 のまま。ない、または 4 つの値以外のときは、その項目だけを初期値にし、ほかの設定を残して、知らせも出さない（`turnDistance` と同じ）。
 - 設定画面の「折り返しの距離」の次に、`select` を 2 つ置く。「BGM」（説明「飛行中は控えめに流れる」）と、「効果音」（説明「風、水面、漕ぎ、カウントなど」）。選択肢は「なし」「小」「中」「大」。
-- 変えたら、保存して `setLevels` を呼ぶ。効果音では、続けて `play('pedal')` を鳴らし、大きさが分かるようにする。起動時にも、読み込んだ設定で `setLevels` を呼ぶ。
+- 変えたら、保存して `setLevels` を呼ぶ。効果音では、続けて `play('pedal', { delay: 0.12 })` を鳴らし、大きさが分かるようにする。遅らせるのは、すぐ鳴らすと、音の大半が前の音量で鳴るため。起動時にも、読み込んだ設定で `setLevels` を呼ぶ。
 
 ### 22.8 テストの方法
 
@@ -1876,27 +1886,27 @@ Node には Web Audio がない。計算は単体テスト、波形は画面の�
 | `SoundEngine` | 偽の `AudioContext` を渡す。なし、作成の失敗、`resume()` の拒否、隠れた後の復帰、場面を 10 回変えた後の音源の数 |
 | 構成 | `src/` に音声ファイルがない。`core` は既存の構成のテストで確かめる |
 
-`window.__birdman` に次を加える（`?test=1` のときだけ）。
+`window.__birdman` に次がある（`?test=1` のときだけ）。
 
 ```ts
 sound(): {
-  state: 'off' | 'waiting' | 'running' | 'paused';   // waiting は最初の操作の前、paused は隠れている間
+  state: 'off' | 'waiting' | 'running' | 'paused';   // waiting は最初の操作の前と resume() を待つ間、paused は隠れている間
   scene: 'menu' | 'flight'; bgm: boolean;            // bgm は再生中か
   levels: { bgm: Level; sfx: Level };
   ambience: { wind: number; windHz: number; water: number; prop: number; propHz: number } | null;
-  active: number;                                    // 鳴っている効果音の数
-  log: { name: OneShot; at: number; time: number | null }[];   // at は performance.now()。新しい 1000 件
+  active: number;                                    // 鳴っている効果音の数。予約だけの音も含む
+  log: { name: OneShot; at: number; time: number | null }[];   // at は performance.now() に遅れを足した、鳴る予定の時刻。新しい 1000 件
 };
 renderSound(name: OneShot | 'bgm' | 'flightBgm' | 'wind' | 'water' | 'prop' | 'cruise' | 'worst' | 'cut',
   o?: { bgm?: Level; sfx?: Level; air?: Air; wav?: boolean }): Promise<{
   seconds: number; peak: number; rms: number; maxStep: number;   // maxStep は隣り合う標本の差の最大
-  first: number; last: number; seam: number | null;              // seam は BGM の終わりと始まりの差
+  first: number; last: number; seam: number | null;              // seam は BGM のつなぎ目の前後 4 標本の、隣り合う差の最大
   wav?: string }>;                                               // 16 ビットの WAV を base64 にしたもの
 ```
 
-- `log` には、捨てずに鳴らした音だけを入れる。最初の操作の前、隠れている間、「なし」の間は増えない。
+- `log` には、捨てずに鳴らした音だけを入れる。最初の操作の前、隠れている間、「なし」の間は増えない。鳴る前に `cut()` で取り消した音（画面を移ったときの自己記録の音など）は除く。
 - `renderSound` は、実際の再生と同じ `voices.ts`、`music.ts`、22.2 の経路を `OfflineAudioContext`（44100 Hz）につないで書き出す。そのため、これらの関数は `BaseAudioContext` を受け取る。音量の初期値は両方 `large`。
-- `cruise` は V = 9 m/s、h = 8 m、180 rpm の環境音と飛行中の BGM。`worst` は、V = 25 m/s、h = 0 m、300 rpm の環境音、飛行中の BGM、`button` と `go` を含む飛行の効果音すべてを同時に鳴らす。`cut` は `turn` を 0.2 秒で `cut()` する。
+- `cruise` は V = 9 m/s、h = 8 m、180 rpm の環境音と飛行中の BGM。`worst` は、V = 25 m/s、h = 0 m、300 rpm の環境音、飛行中の BGM、`best` を除く効果音すべてを同時に鳴らす（`best` は飛行中に鳴らない）。`cut` は `turn` を 0.2 秒で `cut()` する。
 
 | 確かめること | 合格の目安 |
 |---|---|
@@ -1906,10 +1916,31 @@ renderSound(name: OneShot | 'bgm' | 'flightBgm' | 'wind' | 'water' | 'prop' | 'c
 | 漕ぎの音が分かれる | 0.333 秒の時点で、`pedal` が最大の 10% 以下（長さ 0.12 秒のため 0 になる） |
 | 釣り合い | 初期値の音量で、`pedal` と `count` の `peak` が `flightBgm` の `peak` より大きい。`pedal` の始めの 0.05 秒の実効値が、`cruise` の実効値の 2 倍以上 |
 
-釣り合いを満たさなければ、環境音の最大値、BGM の `flight` の音量の順に下げる。漕ぎの音を上げるのは最後とする。
+調整して釣り合いを満たさなくなったら、環境音の最大値、BGM の `flight` の音量の順に下げる。漕ぎの音を上げるのは最後とする。
+
+**実測**（070。Chromium の `renderSound`、音量は断りがなければ両方 `large`）。上の目安をすべて満たす。
+
+| 対象 | 最大値（`peak`） | 隣り合う標本の差（`maxStep`） |
+|---|---|---|
+| `count`、`go`、`pedal` | 0.300、0.340、0.240 | 0.031、0.053、0.086 |
+| `flap`、`turn`、`break` | 0.220、0.260、0.379 | 0.068、0.035、0.169 |
+| `splash`、`best`、`button` | 0.420、0.280、0.120 | 0.101、0.034、0.015 |
+| `wind`、`water`、`prop`（大きさ 1） | 0.160、0.120、0.100 | 0.075、0.009、0.018 |
+| `bgm` | 0.255 | 0.0248（`seam` は 0.0050） |
+| `flightBgm` | 0.112 | 0.0037（`seam` は 0.0022） |
+
+| 確かめたこと | 値 |
+|---|---|
+| 音割れ | `worst` の最大値 0.966（0.8 を超えた分は曲線が抑えている）、`cruise` は 0.150 |
+| 雑音 | 効果音の `first` と `last` は 0.0001 未満。`cut` の差は 0.0353 で、`turn` と同じ |
+| BGM の途切れ | 0.05 秒以上の無音はない。小節ごとの実効値は、`bgm` 0.041〜0.065、`flightBgm` 0.025〜0.026 |
+| 釣り合い（初期値の音量） | 最大値は `pedal` 0.134、`count` 0.168、`flightBgm` 0.036。`pedal` の始めの 0.05 秒の実効値 0.0336 は、`cruise` の 0.0139 の 2.4 倍 |
+| BGM の用意 | 書き出しは 0.2〜0.5 秒。最初の操作から鳴り始めるまで 0.07〜0.30 秒 |
 
 ### 22.9 速さ
 
-- 飛行中に鳴り続ける部品は 20 個ほど。1 回の描画で行うのは、出来事の取り出し、環境音の値の計算、変わった値の予約だけ。音の計算はブラウザの別スレッドで行われる。
+- 飛行中につながっている部品は、効果音を除いて約 30 個（環境音 18、BGM 5、経路 7）。1 回の描画で行うのは、出来事の取り出し、環境音の値の計算、変わった値の予約だけ。音の計算はブラウザの別スレッドで行われる。
+- 実測（070。GPU なしの PC、プロペラ機のサンプル飛行、各 2 回）: 音なし 41.4 と 39.8 fps、音量「大」40.1 と 38.4 fps。差は約 3% で、同じ条件の 2 回の差と同じ程度。スマホでは測っていない。
+- 2000 秒のリプレイを開くときの出来事の取り出しは 48 ミリ秒（実測。070）。
 - 単体テストで、`CueTracker` を付けた飛行と `createSimulation` だけの飛行の結果が一致することを確かめる。
 - 音声の部品、タイマー、`await` を、飛行の進行の条件にしない。
