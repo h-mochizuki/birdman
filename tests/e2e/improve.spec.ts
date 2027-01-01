@@ -4,7 +4,7 @@ import before from '../unit/fixtures/before-improve.json' with { type: 'json' };
 import { DIAL_DIAMETER } from '../../src/core/instruments';
 import { SAMPLE_GLIDER, SAMPLE_PROP } from '../../src/core/design/samples';
 import type { Design } from '../../src/core/design/types';
-import { Touch, advance, angles, bigArms, expect, id, land, launch, open, state, takeOff, test, withDesigns } from './helpers';
+import { type Box, Touch, advance, angles, bigArms, expect, id, land, launch, layout, open, putOldReplays, state, stored, takeOff, test, withDesigns } from './helpers';
 
 const SIZES = [['縦 375×667', 375, 667], ['横 667×375', 667, 375], ['PC 1280×720', 1280, 720]] as const;
 const CRAFTS = ['glider', 'prop', 'arm', 'body'] as const;
@@ -25,37 +25,6 @@ const sample = async (page: Page, craft: string) => {
   await expect(id(page, 'sample-label')).toBeVisible();
 };
 
-/** 改善前のリプレイを n 件、端末に保存する */
-const putOldReplays = (page: Page, n: number) => page.evaluate(({ replay, count }) => new Promise<void>((ok, ng) => {
-  const q = indexedDB.open('birdman', 1);
-  q.onupgradeneeded = () => { q.result.createObjectStore('replays', { keyPath: 'id' }); };
-  q.onerror = () => ng(q.error);
-  q.onsuccess = () => {
-    const t = q.result.transaction('replays', 'readwrite');
-    const frames = Uint8Array.from(atob(replay.frames), (c) => c.charCodeAt(0)).buffer;
-    for (let i = 0; i < count; i++) {
-      t.objectStore('replays').put({ ...replay, id: `old-${i}`, date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(), frames });
-    }
-    t.oncomplete = () => { q.result.close(); ok(); };
-    t.onerror = () => ng(t.error);
-  };
-}), { replay: before.replay, count: n });
-/** 端末に保存されたもの全体。リプレイは中身も文字にして比べる */
-const stored = (page: Page) => page.evaluate(() => new Promise<{ local: Record<string, string>; replays: string[] }>((ok, ng) => {
-  const q = indexedDB.open('birdman', 1);
-  q.onupgradeneeded = () => { q.result.createObjectStore('replays', { keyPath: 'id' }); };
-  q.onerror = () => ng(q.error);
-  q.onsuccess = () => {
-    const all = q.result.transaction('replays').objectStore('replays').getAll() as IDBRequest<Record<string, unknown>[]>;
-    all.onsuccess = () => {
-      q.result.close();
-      ok({
-        local: { ...localStorage },
-        replays: all.result.map((r) => JSON.stringify(r, (_, v: unknown) => (v instanceof ArrayBuffer ? Array.from(new Uint8Array(v)).join() : v))),
-      });
-    };
-  };
-}));
 
 // ---- 折り返しの距離 ----
 
@@ -253,39 +222,6 @@ test('AC-8-06 カウント中にスペースキーとマウスを何度押して
 });
 
 // ---- ボタンの配置 ----
-
-interface Box { name: string; x: number; y: number; w: number; h: number }
-/** 見えているボタンと入力欄を調べる。一覧の中は、送って見える位置で調べる */
-const layout = (page: Page) => page.evaluate(() => {
-  const bad: string[] = [];
-  const boxes: { name: string; x: number; y: number; w: number; h: number }[] = [];
-  const modal = document.querySelector('.dialog');
-  const items = [...(modal ?? document).querySelectorAll<HTMLElement>('button, input, select')].filter((e) => e.offsetParent !== null);
-  const box = (e: HTMLElement) => e.getBoundingClientRect();
-  for (const e of items) {
-    e.scrollIntoView({ block: 'nearest' });
-    const r = box(e);
-    const name = e.dataset.testid ?? e.textContent!;
-    if (r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) bad.push(`${name} がはみ出す`);
-    if (e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1) bad.push(`${name} の文字があふれる`);
-    for (const [fx, fy] of [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5]] as const) {
-      const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
-      if (!hit || !(e === hit || e.contains(hit) || (e.tagName === 'INPUT' && hit.contains(e)))) { bad.push(`${name} が隠れる`); break; }
-    }
-    for (const other of items) {
-      if (other === e || other.contains(e) || e.contains(other)) continue;
-      const o = box(other);
-      const over = Math.min(r.right, o.right) - Math.max(r.left, o.left) > 1 && Math.min(r.bottom, o.bottom) - Math.max(r.top, o.top) > 1;
-      // 一覧の中で、いま送られて見えない項目は除く
-      const visible = document.elementFromPoint(o.left + o.width / 2, o.top + o.height / 2);
-      if (over && visible && (visible === other || other.contains(visible))) bad.push(`${name} と ${other.dataset.testid ?? other.textContent} が重なる`);
-    }
-    if (e.closest('.command-bar')) boxes.push({ name, x: r.left, y: r.top, w: r.width, h: r.height });
-  }
-  if (document.documentElement.scrollWidth > innerWidth) bad.push('横にはみ出す');
-  const bar = document.querySelector<HTMLElement>('.command-bar');
-  return { bad, boxes, bar: bar && { name: 'bar', x: box(bar).left, y: box(bar).top, w: box(bar).width, h: box(bar).height } };
-}) as Promise<{ bad: string[]; boxes: Box[]; bar: Box | null }>;
 
 for (const [size, width, height] of SIZES) {
   test(`AC-8-07 AC-8-08 ${size}: 全画面でボタンがはみ出さず、重ならず、ホームと戻ると主な操作が同じ場所にある`, async ({ page }) => {

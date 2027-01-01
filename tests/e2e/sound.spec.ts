@@ -839,9 +839,9 @@ test.describe('設定の画面', () => {
       await open(page);
       await id(page, 'to-settings').click();
       const rows = page.locator('.setting');
-      await expect(rows).toHaveCount(6);
+      await expect(rows).toHaveCount(7);
       const list = (await page.locator('.list').boundingBox())!;
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 7; i++) {
         const row = rows.nth(i);
         await row.scrollIntoViewIfNeeded();
         const r = await row.evaluate((e) => {
