@@ -14,6 +14,7 @@ import { type AppContext, flightTuning } from './context';
 import { avoidDials } from './dials';
 import { button, el } from './dom';
 import { flightInfo } from './flightInfo';
+import { mouseGuide } from './mouseGuide';
 import { type OperationShown, operationPanel } from './operationPanel';
 
 export interface FlightScreen extends Screen {
@@ -25,11 +26,13 @@ export interface FlightScreen extends Screen {
 }
 const helpText = (ctx: AppContext, rules: CourseRules): string[] => {
   const model = buildCraft(ctx.design);
-  const lines = ['スワイプ（矢印キー）で、機首の上げ下げと左右'];
-  if (model.hasPedal) lines.push('タップ（スペースキー）で漕ぐ。1 秒に 1.5 回ほどの一定のリズムで', `${turnDistanceText(rules.turnDistance)} 先の赤い柱の左右 ${rules.turnHalfWidth} m 以内を通って戻ると、戻った距離も足される`);
+  const pc = ctx.controls === 'pc';
+  const tap = pc ? 'クリック（スペースキー）' : 'タップ';
+  const lines = [pc ? 'マウスを円に合わせ、動かして操縦（矢印キー）' : 'スワイプで、機首の上げ下げと左右'];
+  if (model.hasPedal) lines.push(`${tap}で漕ぐ。1 秒に 1.5 回ほどの一定のリズムで`, `${turnDistanceText(rules.turnDistance)} 先の赤い柱の左右 ${rules.turnHalfWidth} m 以内を通って戻ると、戻った距離も足される`);
   // 計器のない機体の画面には、距離と体力のほかの数字を出さない（AC-4-15）
   else if (model.sections.length > 0 && !model.canFlap) lines.push('遠くの赤い柱と旗が折り返し。左右の黄色い柱の間を通って戻ると、戻った距離も足される');
-  if (!model.hasPedal && model.canFlap) lines.push('タップ（スペースキー）で羽ばたく');
+  if (!model.hasPedal && model.canFlap) lines.push(`${tap}で羽ばたく`);
   const e = effectiveControls(model, new Set());
   if (!e.pitch && !e.turn) lines.push('舵のない機体。体をずらして向きを変える');
   return lines;
@@ -53,11 +56,13 @@ export const flightScreen = (ctx: AppContext, sample = false): FlightScreen => {
   const help = sample || ctx.helped.has(lines.join()) ? null : el('div', { class: 'help' }, ...lines.map((t) => el('p', {}, t)));
   if (!sample) ctx.helped.add(lines.join());
   const count = el('p', { class: 'countdown', testid: 'countdown', role: 'status' });
+  // カウントと説明より手前に描く
+  const guide = sample ? null : mouseGuide();
   const operation = sample ? operationPanel(ctx.design, ctx.settings.invertPitch) : null;
   const element = el('main', { class: `screen flight${sample ? ' sample' : ''}` }, area,
     ...info.elements, count, operation?.element,
     // 操縦や漕ぐ指が触れやすい下側を避けて上に置き、指が画面に触れている間は受け付けない
-    help, sample ? button('やめる', 'abort', () => ctx.goHome(), 'abort') : button('中断', 'abort', () => { if (!input.touching) ctx.goHome(); }, 'abort'),
+    help, guide?.element, sample ? button('やめる', 'abort', () => ctx.goHome(), 'abort') : button('中断', 'abort', () => { if (!input.touching) ctx.goHome(); }, 'abort'),
     sample && el('p', { class: 'sample-label', testid: 'sample-label' }, 'サンプル飛行'));
 
   area.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -65,17 +70,30 @@ export const flightScreen = (ctx: AppContext, sample = false): FlightScreen => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (input.key(e.key, e.type === 'keydown', e.repeat, e.timeStamp)) e.preventDefault();
   };
+  const measure = (time: number): void => input.setView(area.clientWidth, area.clientHeight, time);
+  // 「中断」の上でも位置が分かるように、window で受ける
+  const onMouseMove = (e: PointerEvent): void => {
+    if (e.pointerType !== 'mouse') return;
+    measure(e.timeStamp);
+    input.mouseMove(e.clientX, e.clientY, e.timeStamp);
+  };
+  const onMouseLeave = (e: PointerEvent): void => { if (e.pointerType === 'mouse') input.mouseLeave(e.timeStamp); };
   // サンプル飛行では、操縦の操作を受け付けない
   if (!sample) {
     area.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.pointerType === 'mouse') {
+        if (e.button === 0) input.mouseDown(e.timeStamp);
+        return;
+      }
       // 合成したイベントなど、捕捉できない指でも操作は受け付ける
       try { area.setPointerCapture(e.pointerId); } catch { /* 続ける */ }
       input.down(e.pointerId, e.clientX, e.clientY, e.timeStamp);
     });
-    area.addEventListener('pointermove', (e) => input.move(e.pointerId, e.clientX, e.clientY, e.timeStamp));
-    area.addEventListener('pointerup', (e) => input.up(e.pointerId, e.timeStamp));
-    area.addEventListener('pointercancel', (e) => input.cancel(e.pointerId, e.timeStamp));
+    area.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') input.move(e.pointerId, e.clientX, e.clientY, e.timeStamp); });
+    area.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') input.up(e.pointerId, e.timeStamp); });
+    area.addEventListener('pointercancel', (e) => { if (e.pointerType !== 'mouse') input.cancel(e.pointerId, e.timeStamp); });
+    window.addEventListener('pointermove', onMouseMove);
+    document.documentElement.addEventListener('pointerleave', onMouseLeave);
     window.addEventListener('keydown', onKey);
     window.addEventListener('keyup', onKey);
   }
@@ -88,6 +106,7 @@ export const flightScreen = (ctx: AppContext, sample = false): FlightScreen => {
     const n = String(session.counting ?? '');
     if (count.textContent !== n) count.textContent = n;
     count.hidden = n === '';
+    guide?.update(input.mouse);
     operation?.update(session.operations!.at(s.time));
   };
   let left = false;
@@ -107,6 +126,7 @@ export const flightScreen = (ctx: AppContext, sample = false): FlightScreen => {
     operation: () => operation?.shown() ?? null,
     advance: (seconds) => { session.advanceBy(seconds); updateHud(); finish(); },
     frame: (elapsed, now) => {
+      measure(now);
       session.advanceReal(elapsed, now, ctx.timeScale);
       updateHud();
       if (placed !== ctx.stage.aspect) {
@@ -124,6 +144,8 @@ export const flightScreen = (ctx: AppContext, sample = false): FlightScreen => {
       left = true;
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKey);
+      window.removeEventListener('pointermove', onMouseMove);
+      document.documentElement.removeEventListener('pointerleave', onMouseLeave);
     },
   };
 };

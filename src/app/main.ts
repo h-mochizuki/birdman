@@ -86,6 +86,7 @@ const start = (): void => {
   const ctx: AppContext = {
     stage, storage, replays, drafts, settings: storage.loadSettings(), bests: storage.loadBests(), countdown: countdownSeconds(window.location.search),
     design: SAMPLE_GLIDER, designs: storage.loadDesigns(), editor: null, method: 'push', wind: vec(), testOptions: {}, timeScale: 1, helped: new Set(),
+    controls: window.matchMedia('(hover: hover) and (pointer: fine)').matches ? 'pc' : 'touch',
     goHome: () => { flight = null; last = null; refresh(); show(homeScreen(ctx)); flushNotices(); },
     goLaunch: () => { flight = null; last = null; show(launchScreen(ctx)); },
     goFlight: () => { flight = flightScreen(ctx); last = flight.session; show(flight); },
@@ -194,6 +195,9 @@ const start = (): void => {
       );
     },
   });
+
+  window.addEventListener('pointerdown', (e) => { ctx.controls = e.pointerType === 'mouse' ? 'pc' : 'touch'; }, true);
+  window.addEventListener('keydown', () => { ctx.controls = 'pc'; }, true);
 
   let before = 0;
   const loop = (now: number): void => {

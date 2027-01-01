@@ -30,6 +30,8 @@ export interface AppContext {
   /** 自動テストが次の発進に使う指定 */
   testOptions: Pick<SimOptions, 'wind' | 'tuning' | 'effects'>;
   timeScale: number;
+  /** いま使っている入力。操作の説明の文を選ぶ */
+  controls: 'pc' | 'touch';
   /** 発進前に数える秒数 */
   readonly countdown: number;
   /** すでに出した操作の説明。操作の方法が違う機体では、改めて出す */

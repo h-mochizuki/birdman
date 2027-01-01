@@ -35,7 +35,7 @@ export const settingsScreen = (ctx: AppContext): Screen => {
     el('section', { class: 'panel' },
       el('div', { class: 'list' },
         el('label', { class: 'setting' }, el('span', {}, el('strong', {}, '折り返しの距離'), el('small', {}, 'この距離の目印を回って戻ると、戻った分も足される')), distance),
-        toggle('invertPitch', 'invert-pitch', '上下スワイプを反転', '下へのスワイプで機首を上げる。矢印キーは変わらない'),
+        toggle('invertPitch', 'invert-pitch', '上下の操作を反転', '下へのスワイプやマウスの移動で機首を上げる。矢印キーは変わらない'),
         toggle('wind', 'wind-enabled', '風', '飛ぶたびに 0〜2 m/s の一定の風が吹く'),
         el('label', { class: 'setting' }, el('span', {}, el('strong', {}, '描画の品質'), el('small', {}, '自動では、遅い端末で粗くする')), quality))),
     commandBar({ home: () => ctx.goHome() }),
