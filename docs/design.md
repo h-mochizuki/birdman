@@ -1,8 +1,8 @@
 # birdman 設計書
 
-版: 2.4 / 更新日: 2027-01-01 / 対象: [requirements.md](requirements.md) 版 0.16、[acceptance.md](acceptance.md)
+版: 2.5 / 更新日: 2027-01-01 / 対象: [requirements.md](requirements.md) 版 0.17、[acceptance.md](acceptance.md)
 
-設計の正本です。開発段階 0〜10 はすべて実装済みで、記述は [076](dev/handoffs/076-implementer-to-lead-pedal-sound.md) の時点のコードに合わせています。段階 8（改善）の主な記述は 5.2、14.1、16.3、16.6、16.7、18.1 に、段階 9（マウス操作）の主な記述は 16.1 に、段階 10（音）の主な記述は 22 章にあり、ほかの章でも「段階 9」「段階 10」と示します。性能の数値には、手計算と実測（シミュレーション）の別を書きます。文中の 018、025、027、033、046、070 は、値を測った報告（[018](dev/handoffs/018-implementer-to-lead-fix1.md)、[025](dev/handoffs/025-implementer-to-lead-stage4-5.md)、[027](dev/handoffs/027-implementer-to-lead-stage6-7.md)、033、046）を指します。
+設計の正本です。段階 11（操縦の補助。23 章）は未実装です。開発段階 0〜10 はすべて実装済みで、記述は [076](dev/handoffs/076-implementer-to-lead-pedal-sound.md) の時点のコードに合わせています。段階 8（改善）の主な記述は 5.2、14.1、16.3、16.6、16.7、18.1 に、段階 9（マウス操作）の主な記述は 16.1 に、段階 10（音）の主な記述は 22 章にあり、ほかの章でも「段階 9」「段階 10」と示します。性能の数値には、手計算と実測（シミュレーション）の別を書きます。文中の 018、025、027、033、046、070 は、値を測った報告（[018](dev/handoffs/018-implementer-to-lead-fix1.md)、[025](dev/handoffs/025-implementer-to-lead-stage4-5.md)、[027](dev/handoffs/027-implementer-to-lead-stage6-7.md)、033、046）を指します。
 
 ## 1. 方針と主な判断
 
@@ -33,6 +33,8 @@
 | BGM の鳴らし方（段階 10） | 1 周分を `OfflineAudioContext` で波形にしてから、繰り返し再生する（22.4） | 1 音ずつ予約する方式は、描画が止まると途切れ、飛行中も部品を作り続ける |
 | 音割れの防止（段階 10） | 各音の最大値を決め、最後に曲線（`WaveShaper`）で抑える（22.2） | `DynamicsCompressor` は自動で音量を上げ、ブラウザによる差もある。一瞬の大きな音も通す |
 | 飛行の音のきっかけ（段階 10） | 物理の 1 刻みごとの状態から出来事を取り出す（22.5） | `sim.ts` から音を呼ぶと、物理が音に依存する。描画ごとに状態を比べるだけでは、短い出来事が漏れる |
+| 操縦の補助（段階 11） | 操作と物理の間で、操作の量だけを直す（23 章） | 物理に補正の力を加える案は、力だけから動かす方針に反し、補助なしの結果も変わりやすい |
+| 補助が効く向きの判定（段階 11） | 発進の前に、飛行と同じ計算で短く試し、傾く向きを見る（23.3） | `controlEffect` は舵ごとの瞬間の力を見るため、複数の舵の組み合わせや、上反角を通した傾きが分からない。21 章のとおり、外れる配置もある |
 
 ## 2. 構成
 
@@ -41,7 +43,7 @@ index.html
 src/
   core/                 描画と DOM に依存しない
     math.ts             Vec3、Quat、補助関数（自作）
-    tuning.ts           調整値（TUNING）と型 Tuning、サンプル飛行の操縦の値（SAMPLE_PILOT）
+    tuning.ts           調整値（TUNING）と型 Tuning、サンプル飛行の操縦の値（SAMPLE_PILOT）、操縦の補助の値（ASSIST。段階 11）
     design/types.ts     機体データの型
     design/catalog.ts   材質、翼型、パーツの既定値と範囲
     design/samples.ts   サンプル機
@@ -64,6 +66,7 @@ src/
     operation.ts        操縦の記録（OperationLog）と、表示する内容
     swipe.ts            スワイプの大きさの定数。人の操作、サンプル飛行、操縦の記録で共用する。マウスの定数と式（16.1）も置く
     samplePilot.ts      サンプル飛行の自動操縦
+    assist.ts           操縦の補助。人の操作の量を直す（23 章。段階 11）
     sound/              config.ts（音の数値）、score.ts（BGM の音符）、cues.ts（出来事と環境音の値）。段階 10
   audio/                Web Audio を使う部分（22 章。段階 10）
     engine.ts           開始と停止、音量、音の経路
@@ -250,7 +253,8 @@ interface FlightResult {
 | `birdman.designs` | localStorage | `{ schema: 1, items: Design[] }`。50 件まで |
 | `birdman.records` | localStorage | 500 m の自己記録。`{ schema: 1, best: { distance, designName, method, date } \| null }` |
 | `birdman.records.1000`、`birdman.records.5000` | localStorage | 1 km と 5 km の自己記録。形は同じ |
-| `birdman.settings` | localStorage | `{ schema: 1, invertPitch, wind, quality, turnDistance, bgm, sfx }`。`turnDistance` は 500、1000、5000。`bgm` と `sfx` は音量で、`none`、`small`、`medium`、`large`（段階 10。22.7） |
+| `birdman.records.assist`、`birdman.records.1000.assist`、`birdman.records.5000.assist` | localStorage | 補助ありの自己記録。形は同じ（段階 11。23.5） |
+| `birdman.settings` | localStorage | `{ schema: 1, invertPitch, wind, quality, turnDistance, bgm, sfx, assist }`。`assist` は操縦の補助の有無（段階 11）。`turnDistance` は 500、1000、5000。`bgm` と `sfx` は音量で、`none`、`small`、`medium`、`large`（段階 10。22.7） |
 | `birdman.drafts` | localStorage | `{ schema: 1, items: { design, base, guided }[] }`。新しい順に 5 件まで |
 | `birdman` の `replays` | IndexedDB | 18 章 |
 
@@ -1016,7 +1020,7 @@ courseSettings(d: TurnDistance): { turnDistance: number; maxFlightTime: number }
 
 - 「再挑戦」は、同じ機体と発進方法を選んだ状態で、発進の画面へ戻る。
 - 風は、発進画面を開くたびに、向きと 0〜2 m/s の強さをランダムに決めて表示する。設定で「なし」にできる。
-- 設定は、折り返しの距離、BGM と効果音の音量（段階 10。22.7）、上下の操作の反転、風、描画の品質。反転の表示は「上下の操作を反転」、説明は「下へのスワイプやマウスの移動で機首を上げる。矢印キーは変わらない」とする（段階 9）。設定ボタンはホームの帯に置く（16.3）。設定の行（`.setting`）は `flex: none` とし、項目が画面に入りきらなければ、行を縮めずに一覧をスクロールさせる（縮めると、667×375 で先頭の行の上端が欠ける）。
+- 設定は、折り返しの距離、操縦の補助（段階 11。23.6）、BGM と効果音の音量（段階 10。22.7）、上下の操作の反転、風、描画の品質。反転の表示は「上下の操作を反転」、説明は「下へのスワイプやマウスの移動で機首を上げる。矢印キーは変わらない」とする（段階 9）。設定ボタンはホームの帯に置く（16.3）。設定の行（`.setting`）は `flex: none` とし、項目が画面に入りきらなければ、行を縮めずに一覧をスクロールさせる（縮めると、667×375 で先頭の行の上端が欠ける）。
 - ホームでは、保存した機体を選んだときだけ「削除」を出す。サンプル機では「写して改造」、保存した機体では「設計を直す」から設計へ進む。機体を削除しても、自己記録とリプレイは残す。
 - 編集の下書き（5.2）があれば、ホームに最も新しい 1 件の機体名と、「続ける」「捨てる」を出す。「捨てる」は確認してから消す。
 
@@ -1485,6 +1489,7 @@ interface TestApi {
 | 段階 8 で加えたもの | ホーム `to-sample`。設定 `turn-distance`（`select`、値は `500`、`1000`、`5000`）。飛行 `countdown`。再生 `to-home`。サンプル飛行 `sample-label`、`abort`（やめる）。サンプル飛行の終わり `sample-distance`、`sample-again`、`to-launch`、`to-home`。操縦の表示 `operation`、`operation-finger`、`operation-text`、`operation-taps`。下端の帯 `command-bar`、補助の段 `command-sub` |
 | 段階 9 で加えたもの | 飛行 `mouse-guide`（全体。`data-phase` に 16.1 の状態を入れる）、`mouse-ring`（円）、`mouse-needle`（方向）、`mouse-prompt`（促し） |
 | 段階 10 で加えたもの | 設定 `bgm-level`、`sfx-level`（`select`。値は `none`、`small`、`medium`、`large`）。`window.__birdman` の `sound()` と `renderSound()` は 22.8 |
+| 段階 11 で加えるもの | 設定 `assist-enabled`（チェックボックス）。発進 `launch-assist`、結果 `result-assist`（どちらも補助ありのときだけ） |
 
 段階 7 までの `data-testid` の名前と意味は、段階 8 でも変えていない（設計の「ホーム」は `to-home`、再生の「戻る」は `to-back`、視界の確認の「戻る」は `to-editor`）。配置のテストは、飛行中を除く全画面で、`command-bar` の位置と高さ、「ホーム」と「戻る」の位置が同じことを、3 つの画面の大きさで比べる。
 
@@ -1644,6 +1649,25 @@ turn  = clamp(0.25·(φt − φ) − 2·φ̇, −1, 1)      φ は傾き（度�
 | AC-10-20 | 21（ユーザーが聞いて確かめる） |
 | AC-10-21 | 22、22.4 |
 
+段階 11:
+
+| 基準 | 設計 |
+|---|---|
+| AC-11-01 | 23.5、23.6 |
+| AC-11-02〜AC-11-04 | 23.2 左右 |
+| AC-11-05 | 23.1（入力の種類によらず `Input` を直す） |
+| AC-11-06、AC-11-07 | 23.2 上下 |
+| AC-11-08 | 23.1、23.2、23.3 |
+| AC-11-09 | 23.2 の `dead` |
+| AC-11-10 | 23.1（補助なしでは呼ばない） |
+| AC-11-11 | 23.3 |
+| AC-11-12 | 23.4 |
+| AC-11-13 | 23.5 |
+| AC-11-14 | 23.6 |
+| AC-11-15 | 23.1、23.5 リプレイ |
+| AC-11-16 | 23.1（サンプル飛行では作らない） |
+| AC-11-17 | 21（ユーザーが遊んで確かめる） |
+
 ## 21. 残るリスク
 
 | リスク | 影響 | 対処と手がかり |
@@ -1672,6 +1696,8 @@ turn  = clamp(0.25·(φt − φ) − 2·φ̇, −1, 1)      φ は傾き（度�
 | スマホの小さなスピーカーでは低い音が聞こえにくい。消音の設定では、端末によって鳴らない（22.1） | 低音、プロペラ、水面の音が小さく聞こえる | 実機で確かめる。主な効果音は 300 Hz 以上の成分を持たせる |
 | 音は Chromium だけで動かした。Firefox、Safari、実機と、実際のタブの切り替えやページを離れて戻る操作では確かめていない（22.1。070） | 音が鳴らない、または電話などで止まった後に戻らないおそれ。ゲームは音なしで続く | 実機と各ブラウザで確かめる。止まった場合も、次の操作で `resume()` を試す |
 | 同じ機体を 2 つのタブの両方で変えると、下書きは後から書いた 1 件だけが残る。どちらかで保存するか「戻る」で終えると、その 1 件も消える（5.2） | もう一方のタブを保存せずに閉じると、その変更を続きから直せない | 近似として認める。直す場合は、下書きを編集画面ごとに分けて残す |
+| 補助の値は、シミュレーションで決める（23.4。段階 11） | 人が使って、効きが弱い、または思うように曲がれないおそれ | ユーザーに遊んでもらう（AC-11-17）。`ASSIST` の `maxBank` から調整する |
+| つり合わない機体、舵のない機体、壊れた機体では、補助が効かない（23.3。段階 11） | 補助ありでも難しいまま | 無理に立て直さない決まりのため認める。効かない向きは、発進の画面に出す |
 | 実機のスマホで確かめていない | 30 fps（AC-1-16）と、操作のしやすさは未検証 | 実機の確認をまとめ役に依頼する。遅い場合は、画素の倍率（17 章）から下げる |
 
 ## 22. 音（段階 10）
@@ -1944,3 +1970,122 @@ renderSound(name: OneShot | 'bgm' | 'flightBgm' | 'wind' | 'water' | 'prop' | 'c
 - 2000 秒のリプレイを開くときの出来事の取り出しは 48 ミリ秒（実測。070）。
 - 単体テストで、`CueTracker` を付けた飛行と `createSimulation` だけの飛行の結果が一致することを確かめる。
 - 音声の部品、タイマー、`await` を、飛行の進行の条件にしない。
+
+## 23. 操縦の補助（段階 11）
+
+未実装。数値は目安で、23.4 の範囲で実測して決める。根拠の試作は [078](dev/handoffs/078-lead-to-all-assist.md) にある。
+
+### 23.1 置き場所とつなぎ方
+
+`core/assist.ts` に置き、`FlightInput` が返した操作を、物理へ渡す直前に直す。`input.ts`、`operation.ts`、`samplePilot.ts`、`physics/` は変えない。
+
+```ts
+interface AssistScope { pitch: boolean; turn: boolean; stallDeg: number }   // 補助が効く向きと、失速する迎角（度）
+assistScope(design: Design): AssistScope                                    // 23.3。Design ごとに WeakMap で覚える
+createAssist(design: Design, config = ASSIST): (state: SimState, input: Input) => Input   // 23.2。内部に状態を持たない
+```
+
+- `SessionExtra` に `assist?: boolean`（省くと false）を加え、`FlightSession` は `readonly assist` として発進時の値を持つ。`sample` のときは必ず false とする。`hud.ts` は、通常の飛行だけ `ctx.settings.assist` を渡す。
+- `FlightSession.control` は、人の操作 `raw` を残し、補助ありなら `assist(this.now.state, raw)` を、なしなら `raw` をそのまま返す。なしでは `createAssist` も呼ばない。`FixedRunner` は刻みごとに、操作の取得、`step`、`onStep` の順に呼ぶため、`onStep` では `raw` がその刻みの操作になる。
+- `recorder.step` には、`onStep` の引数ではなく `raw` を渡す。`taps` は補助で変わらないため、音のきっかけは今のままでよい。体力は、機体に渡した量（補助後の量）で減る。
+- 採らなかった案: `FlightInput` の中で直す案は、入力が機体の状態に依存し、記録も補助後の量になる。
+
+### 23.2 式
+
+`u` は人の操作、`φ` は傾き（度、右が正。`attitudeDeg(q).roll`）、`α` は迎角（度）で `atan2(−airVelocity.y, −airVelocity.z)`。
+
+次のどれかなら、人の操作をそのまま返す: `phase` が `flight` でない、23.3 でその向きが効かない、伝達部のほかに壊れた所がある。壊れた機体では、舵の効き方が試した時と変わるため。
+
+**左右**:
+
+```
+t    = clamp(rollGain·(maxBank·u.turn − φ) + rateGain·omega.z, −1, 1)
+t    = 0                       （u.turn が 0 で、|t| < dead のとき）
+w    = fade(|α|, stallDeg, stallDeg + stallFade)·fade(|φ|, rollFrom, rollTo)
+turn = u.turn + w·(t − u.turn)      fade(x, a, b) = clamp((b − x)/(b − a), 0, 1)
+```
+
+- `w` は、失速した機体と大きく傾いた機体で、補助を連続して弱め、人の操作に戻す。切り替えの段差を作らない。
+- `dead` は、離してほぼ水平のときに操作を 0 にする。わずかな操作が続くと、体力の回復が止まるため（10.3 の `steering`）。
+
+**上下**。機首上げ（`u.pitch > 0`）だけを弱め、機首下げと操作なしはそのまま返す。
+
+```
+a     = α + lead·omega.x（度/秒）
+pitch = min(u.pitch, clamp((stallDeg − margin − a)/band, 0, 1))
+```
+
+- `omega.x` は機首上げが正。`lead` は、迎角が増える勢いを先に見て、行き過ぎを抑える。0 より小さい値は返さず、機首を押し下げない。
+- 採らなかった案: 速さで抑える案は、限界の速さが傾きと荷重で変わる。機首の角度で抑える案は、沈みながらの失速を防げない。
+
+### 23.3 効く向きの判定
+
+`assistScope` が、次の順に調べる。満たさない向きの補助を切る。
+
+1. `analyzeBalance` が `ok` であること。つり合わない機体は、両方とも切る。`stallDeg` は、`findBalance` が揚力の最大を求めた迎角（`peak.alpha`）で、`Balance` の `ok` に `stall`（rad）として加える。
+2. その向きに効く舵があること（`effectiveControls`）。体重移動だけの向きは切る。効くまでに 4〜8 秒かかり（9.3）、目標に合わせ続けると揺れやすく、離していても手足をばたつかせ、体力も減る。バードマンと生身は、補助の有無で飛行が同じになる。
+3. 試し飛行で、操作した側へ動くこと。`createSimulation` を `levelStart(つり合う速さ, 100, つり合う迎角)`、無風、`effects: { damage: false }` で始め、操作 +1 と −1 を続けたときの差の半分を見る。
+   - 左右: 3 秒後の傾きの差の半分が `minRoll` 以上。逆につないだ機体は負、効きの弱すぎる機体は小さい値になり、どちらも切れる。
+   - 上下: 1 秒後の機首の角度の差の半分が `minPitch` 以上。逆につないだ機体で機首上げの操作を弱めると、かえって失速から戻れない。
+
+- 始めは逆へ傾く機体があるため、左右を 1 秒で判定しない。
+- 試し飛行は合計 960 刻み。結果は機体ごとに覚え、補助ありで発進の画面を開いた時に済ませる。補助なしでは行わない。
+- 試し飛行で例外が出たら、両方とも切る。
+
+### 23.4 調整値
+
+`tuning.ts` の `ASSIST` に集める。`TUNING` には入れない。
+
+| 値 | 目安 | 実測で決める範囲 | 見るもの |
+|---|---|---|---|
+| `maxBank` | 10 度 | 10〜12 | AC-11-02 の傾き、高度、向き |
+| `rollGain` | 0.25 /度 | 0.1〜0.25 | 離した後の揺れ（AC-11-03、AC-11-12） |
+| `rateGain` | 2 s/rad | 1〜4 | 同上 |
+| `dead` | 0.05 | 0.02〜0.1 | 無操作の距離、離した後に 2 度以内で止まること |
+| `stallFade` | 4 度 | 2〜6 | 失速中に操作が人の量へ戻ること |
+| `rollFrom`、`rollTo` | 45、60 度 | 変えなくてよい | − |
+| `margin` | 2 度 | 1〜4 | AC-11-06 の失速の時間 |
+| `band` | 4 度 | 2〜6 | 1 秒後の機首の角度が無操作より大きいこと |
+| `lead` | 0.3 秒 | 0〜0.6 | 機首の行き過ぎ |
+| `minRoll`、`minPitch` | 0.3 度 | 0.1〜2 | 正しいつなぎ方のサンプル 2 機で効き、逆では切れること |
+
+左右は、サンプル 2 機、翼幅 1.5 倍と上限（40 m）の滑空機で測る。揺れるときは、`rollGain` を下げる、`rateGain` を変える、の順に直す。大きな翼だけが揺れ続け、1 組の値で満たせなければ、`minRoll` を上げて、傾きにくい機体の補助を切る。機体ごとに係数を変える仕組みは加えない。
+
+上下は、サンプル 2 機と、重心を後ろへ移した滑空機で測る。目安では、機首上げは失速の 6 度手前から弱まり始める。つり合う迎角がこれに近い機体では、機首上げが常に弱くなるため、`band` を狭める。
+
+### 23.5 保存
+
+- **設定**: `Settings` に `assist: boolean` を加える。初期値は false。`schema` は 1 のまま。真偽値でなければ、その項目だけを false にし、知らせを出さない（`turnDistance` と同じ）。古い版のタブで設定を変えると false に戻るが、`turnDistance` と同じく認める。
+- **自己記録**: 補助ありだけを新しいキーに置く（5.2）。今のキーは補助なしの記録としてそのまま読み、変換しない。
+
+```ts
+loadBest(d = 500, assist = false)   loadBests(assist = false): Bests   saveBest(best, d = 500, assist = false)
+ctx.bests: { plain: Bests; assist: Bests }
+```
+
+- `main.ts` の `refresh` は 2 組とも取り込む。`goResult` は、`session.assist` と `session.course` の組だけを比べて更新する。
+- **リプレイ**: `Replay` に `assist?: true` を加え、`FlightSession.replay` が補助ありのときだけ付ける。コマと操縦の記録の形、`schema`、IndexedDB の版は変えない。`parseReplay` は、値が `true` でなければこの項目だけを除く。再生は記録した状態だけを使うため、いまの設定に左右されない。舵の動きは実際の角度、操縦の表示は人の操作を示す。
+
+### 23.6 画面
+
+| 画面 | 変更 |
+|---|---|
+| 設定 | 「折り返しの距離」の次にチェックボックス「操縦の補助」。説明は「左右は傾ける角度になり、離すと水平に戻る。機首の上げすぎも抑える。自己記録は別に残る」 |
+| 発進 | 補助ありのときだけ、風の下に 1 行。「操縦の補助あり」。片方だけ効く機体では「（この機体では左右だけに効く）」か「（この機体では上下だけに効く）」、どちらも効かない機体では「（この機体には効かない）」を添える |
+| 結果 | 補助ありのときだけ、行「操縦の補助」「あり」。自己記録の見出しは「自己記録（折り返し 500 m・補助あり）」 |
+| ホーム | 自己記録は、いまの設定の距離と補助の組。補助ありのときだけ、見出しを結果と同じ形にする |
+| リプレイの一覧 | `ReplaySummary` に `assist` を持たせ、補助ありの記録に「・補助あり」を添える |
+
+補助なしの表示は、設定の行が増えることのほかは変わらない。飛行中の画面とサンプル飛行には何も加えない。
+
+### 23.7 テストの方法
+
+- 式: `createAssist` に作った `SimState` を与え、機首上げの上限と下限、機首下げと操作なしの素通し、±1 の範囲、失速、大きな傾き、発進中、破損後を調べる。
+- 飛行: `createSimulation` と `createAssist` をつなぎ、基本の条件（078）で傾き、高度、向き、揺れの山、失速の時間を測る。補助後の量を記録して補助なしで与え、結果が一致することを見る（AC-11-08）。
+- 判定: サンプル 4 機、左右だけ逆、上下だけ逆、エルロンの追加、舵の接続を外した機体で `assistScope` を調べる。試し飛行の時間も測る。目安は開発用の PC で 0.1 秒以内とし、超えたら左右の 3 秒を 2 秒に縮められるかを確かめる。
+- 一致: 補助なしの `FlightSession` と、`createSimulation` だけの飛行の結果が一致する（AC-11-10）。
+- 記録: 補助ありの `FlightSession` で、操縦の記録が人の操作と一致し、離した後は「操作なし」になる。
+- 保存: 設定の移行、6 つの自己記録が互いに影響しないこと、`assist` のないリプレイと不正な値のリプレイ。
+- 画面: 設定、発進、結果の表示と、3 つの大きさでの配置。
+
+既存のテストのうち、設定を項目ごとに完全一致で比べるもの（`improve.test.ts`、`sound.test.ts`、`stage8.test.ts`、`stage10.test.ts`）には、`assist: false` を足す。
